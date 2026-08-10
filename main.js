@@ -3554,10 +3554,10 @@ function validateLocalInput(snapshot, notes) {
     issues.push({
       code: "invalid-destination",
       path: null,
-      message: "\u516C\u958B\u5148\u306E\u30B9\u30DA\u30FC\u30B9\u30AD\u30FC\u3068\u89AA\u30DA\u30FC\u30B8ID\u3092\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
+      message: "Please enter the destination space key and parent page ID."
     });
   }
-  issues.push(...collectDuplicates(notes, (note) => note.title.trim(), "duplicate-title", "\u540C\u3058\u516C\u958B\u30BF\u30A4\u30C8\u30EB"));
+  issues.push(...collectDuplicates(notes, (note) => note.title.trim(), "duplicate-title", "Duplicate publication title"));
   issues.push(...collectDuplicates(
     notes,
     (note) => {
@@ -3565,7 +3565,7 @@ function validateLocalInput(snapshot, notes) {
       return (_d = (_c = (_a2 = note.publication) == null ? void 0 : _a2.pageId) != null ? _c : (_b = note.legacyPublication) == null ? void 0 : _b.pageId) != null ? _d : "";
     },
     "duplicate-page-id",
-    "\u540C\u3058Confluence\u30DA\u30FC\u30B8ID"
+    "Duplicate Confluence page ID"
   ));
   for (const note of notes) {
     for (const image of note.images) {
@@ -3573,7 +3573,7 @@ function validateLocalInput(snapshot, notes) {
         issues.push({
           code: "unresolved-image",
           path: note.path,
-          message: `\u753B\u50CF\u300C${image.sourcePath}\u300D\u3092\u89E3\u6C7A\u3067\u304D\u307E\u305B\u3093\u3002\u30EA\u30F3\u30AF\u5148\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002`
+          message: `Unable to resolve image "${image.sourcePath}". Check the linked file.`
         });
       }
     }
@@ -3581,7 +3581,7 @@ function validateLocalInput(snapshot, notes) {
       issues.push({
         code: "destination-mismatch",
         path: note.path,
-        message: "\u4FDD\u5B58\u6E08\u307F\u306E\u516C\u958B\u5148\u60C5\u5831\u304C\u3001\u9078\u629E\u4E2D\u306E\u516C\u958B\u5148\u3068\u4E00\u81F4\u3057\u307E\u305B\u3093\u3002"
+        message: "The saved publication destination does not match the selected destination."
       });
     }
     const legacyPageUrl = (_a = note.legacyPublication) == null ? void 0 : _a.pageUrl;
@@ -3589,7 +3589,7 @@ function validateLocalInput(snapshot, notes) {
       issues.push({
         code: "destination-mismatch",
         path: note.path,
-        message: "\u65E7\u5F62\u5F0F\u306EConfluence URL\u304C\u3001\u9078\u629E\u4E2D\u306E\u30D9\u30FC\u30B9URL\u3068\u4E00\u81F4\u3057\u307E\u305B\u3093\u3002"
+        message: "The legacy Confluence URL does not match the selected base URL."
       });
     }
   }
@@ -3612,7 +3612,7 @@ function collectDuplicates(notes, valueOf, code, description) {
       issues.push({
         code,
         path: note.path,
-        message: `${description}\u300C${value}\u300D\u304C\u91CD\u8907\u3057\u3066\u3044\u307E\u3059: ${paths}`
+        message: `${description} "${value}" is duplicated: ${paths}`
       });
     }
   }
@@ -3659,7 +3659,7 @@ async function resolveNote(snapshot, parentPageId, note, repository, signal) {
       issue: {
         code: "ambiguous-page",
         path: note.path,
-        message: `\u30BF\u30A4\u30C8\u30EB\u300C${note.title}\u300D\u306E\u65E2\u5B58\u30DA\u30FC\u30B8\u3092\u5B89\u5168\u306B\u4E00\u610F\u7279\u5B9A\u3067\u304D\u307E\u305B\u3093\u3002\u516C\u958B\u5148\u3068\u6240\u6709\u60C5\u5831\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002`
+        message: `Unable to safely identify a unique existing page for title "${note.title}". Verify the destination and ownership information.`
       }
     };
   }
@@ -3683,7 +3683,7 @@ function resolveSavedPage(snapshot, parentPageId, note, page, isLegacy) {
       issue: {
         code: "destination-mismatch",
         path: note.path,
-        message: `\u4FDD\u5B58\u6E08\u307F\u30DA\u30FC\u30B8ID\u300C${page.id}\u300D\u306E\u516C\u958B\u5148\u307E\u305F\u306F\u6240\u6709\u60C5\u5831\u304C\u4E00\u81F4\u3057\u307E\u305B\u3093\u3002`
+        message: `Saved page ID "${page.id}" does not match the destination or ownership information.`
       }
     };
   }

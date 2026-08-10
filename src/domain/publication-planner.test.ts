@@ -96,6 +96,42 @@ async function build(notes: NoteCandidate[], repository: PageLookup, signal = ne
 }
 
 describe('buildPublicationPlan local preflight', () => {
+	it('uses English messages for local validation issues', async () => {
+		const mismatched = publication('different');
+		mismatched.parentPageId = '99';
+		const notes = [
+			note({
+				path: 'a.md',
+				title: 'Duplicate',
+				publication: publication('shared'),
+				images: [{ sourcePath: 'missing.png', resolvedPath: null }],
+			}),
+			note({
+				path: 'b.md',
+				title: 'Duplicate',
+				legacyPublication: legacyPublication('shared'),
+			}),
+			note({ path: 'c.md', publication: mismatched }),
+			note({
+				path: 'd.md',
+				legacyPublication: legacyPublication('100', 'https://other.test/confluence/pages/viewpage.action?pageId=100'),
+			}),
+		];
+
+		const result = await buildPublicationPlan({
+			baseUrl,
+			destination: { ...destination, spaceKey: ' ', parentPageId: '' },
+			notes,
+			repository: lookup().repository,
+			signal: new AbortController().signal,
+		});
+
+		expect(result.ok).toBe(false);
+		if (result.ok) throw new Error('expected local issues');
+		expect(result.issues.length).toBeGreaterThan(0);
+		expect(result.issues.every((issue) => !/[ぁ-んァ-ヶ一-龯々ー]/.test(issue.message))).toBe(true);
+	});
+
 	it('collects every local issue before any page lookup', async () => {
 		const { repository, getPage, findPagesByTitle } = lookup();
 		const mismatched = publication('different');

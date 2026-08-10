@@ -55,16 +55,16 @@ function validateLocalInput(snapshot: DestinationSnapshot, notes: NoteCandidate[
 		issues.push({
 			code: 'invalid-destination',
 			path: null,
-			message: '公開先のスペースキーと親ページIDを入力してください。',
+			message: 'Please enter the destination space key and parent page ID.',
 		});
 	}
 
-	issues.push(...collectDuplicates(notes, (note) => note.title.trim(), 'duplicate-title', '同じ公開タイトル'));
+	issues.push(...collectDuplicates(notes, (note) => note.title.trim(), 'duplicate-title', 'Duplicate publication title'));
 	issues.push(...collectDuplicates(
 		notes,
 		(note) => note.publication?.pageId ?? note.legacyPublication?.pageId ?? '',
 		'duplicate-page-id',
-		'同じConfluenceページID',
+		'Duplicate Confluence page ID',
 	));
 
 	for (const note of notes) {
@@ -73,7 +73,7 @@ function validateLocalInput(snapshot: DestinationSnapshot, notes: NoteCandidate[
 				issues.push({
 					code: 'unresolved-image',
 					path: note.path,
-					message: `画像「${image.sourcePath}」を解決できません。リンク先を確認してください。`,
+					message: `Unable to resolve image "${image.sourcePath}". Check the linked file.`,
 				});
 			}
 		}
@@ -82,7 +82,7 @@ function validateLocalInput(snapshot: DestinationSnapshot, notes: NoteCandidate[
 			issues.push({
 				code: 'destination-mismatch',
 				path: note.path,
-				message: '保存済みの公開先情報が、選択中の公開先と一致しません。',
+				message: 'The saved publication destination does not match the selected destination.',
 			});
 		}
 
@@ -93,7 +93,7 @@ function validateLocalInput(snapshot: DestinationSnapshot, notes: NoteCandidate[
 			issues.push({
 				code: 'destination-mismatch',
 				path: note.path,
-				message: '旧形式のConfluence URLが、選択中のベースURLと一致しません。',
+				message: 'The legacy Confluence URL does not match the selected base URL.',
 			});
 		}
 	}
@@ -124,7 +124,7 @@ function collectDuplicates(
 			issues.push({
 				code,
 				path: note.path,
-				message: `${description}「${value}」が重複しています: ${paths}`,
+				message: `${description} "${value}" is duplicated: ${paths}`,
 			});
 		}
 	}
@@ -180,7 +180,7 @@ async function resolveNote(
 			issue: {
 				code: 'ambiguous-page',
 				path: note.path,
-				message: `タイトル「${note.title}」の既存ページを安全に一意特定できません。公開先と所有情報を確認してください。`,
+				message: `Unable to safely identify a unique existing page for title "${note.title}". Verify the destination and ownership information.`,
 			},
 		};
 	}
@@ -212,7 +212,7 @@ function resolveSavedPage(
 			issue: {
 				code: 'destination-mismatch',
 				path: note.path,
-				message: `保存済みページID「${page.id}」の公開先または所有情報が一致しません。`,
+				message: `Saved page ID "${page.id}" does not match the destination or ownership information.`,
 			},
 		};
 	}
