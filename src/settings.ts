@@ -1,5 +1,6 @@
+import { labelDialog } from './ui/dialog';
 import { randomUUID } from 'crypto';
-import { App, Notice, PluginSettingTab, Setting, Plugin } from 'obsidian';
+import { App, Modal, Notice, PluginSettingTab, Setting, Plugin } from 'obsidian';
 import { detectCloudId } from './confluence/cloud-id';
 import { cloudSiteOrigin, siteBaseUrl } from './domain/connection';
 import type { Destination } from './domain/publication';
@@ -17,6 +18,7 @@ export type ConfluenceDestination = Destination;
 export class ConfluenceSettingTab extends PluginSettingTab {
 	private plugin: Plugin & { settings: ConfluencePublisherSettings };
 	private authContainerEl: HTMLElement | null = null;
+	private cloudIdSetting?: Setting;
 
 	constructor(
 		app: App,
@@ -29,6 +31,7 @@ export class ConfluenceSettingTab extends PluginSettingTab {
 	display(): void {
 		const { containerEl } = this;
 		containerEl.empty();
+		this.cloudIdSetting = undefined;
 
 		containerEl.createEl('h2', { text: 'Confluence Publisher Settings' });
 
@@ -76,6 +79,7 @@ export class ConfluenceSettingTab extends PluginSettingTab {
 							/\/+$/,
 							'',
 						);
+						this.updateCloudIdHint();
 						await this.plugin.saveData(this.plugin.settings);
 					}),
 			);
@@ -86,7 +90,7 @@ export class ConfluenceSettingTab extends PluginSettingTab {
 	private addDestinationsSection(containerEl: HTMLElement): void {
 		containerEl.createEl('h3', { text: 'Destinations' });
 		containerEl.createEl('p', {
-			text: 'Configure one or more publish targets. You will choose a destination each time you publish.',
+			text: 'Add a destination for each space and parent page. To change where notes are published, add a new destination so existing records stay linked.',
 			cls: 'setting-item-description',
 		});
 
@@ -107,6 +111,7 @@ export class ConfluenceSettingTab extends PluginSettingTab {
 						});
 						await this.plugin.saveData(this.plugin.settings);
 						this.renderDestinations();
+						this.destinationsContainerEl?.lastElementChild?.querySelector('input')?.focus();
 					}),
 			);
 	}
@@ -116,8 +121,7 @@ export class ConfluenceSettingTab extends PluginSettingTab {
 		this.destinationsContainerEl.empty();
 
 		const dests = this.plugin.settings.destinations;
-		for (let i = 0; i < dests.length; i++) {
-			const dest = dests[i];
+		for (const dest of dests) {
 			const row = this.destinationsContainerEl.createDiv({
 				cls: 'confluence-destination-row',
 			});
@@ -126,10 +130,9 @@ export class ConfluenceSettingTab extends PluginSettingTab {
 			row.style.padding = '8px 12px';
 			row.style.marginBottom = '8px';
 			const validationEl = row.createDiv({ cls: 'setting-item-description' });
+			validationEl.setAttribute('role', 'status');
 			const updateValidation = (): void => {
-				const errors = validateDestination(dest).filter((error) =>
-					error === 'Space key is required.' || error === 'Parent page ID is required.',
-				);
+				const errors = validateDestination(dest);
 				validationEl.textContent = errors.join(' ');
 				validationEl.style.color = errors.length > 0
 					? 'var(--text-error)'
@@ -138,7 +141,7 @@ export class ConfluenceSettingTab extends PluginSettingTab {
 			updateValidation();
 
 			new Setting(row)
-				.setName('Label')
+				.setName('Label (optional)')
 				.addText((text) =>
 					text
 						.setPlaceholder('e.g. Research Space')
@@ -164,6 +167,9 @@ export class ConfluenceSettingTab extends PluginSettingTab {
 
 			new Setting(row)
 				.setName('Parent page ID')
+				.setDesc(this.plugin.settings.deployment === 'cloud'
+					? 'In /spaces/TEAM/pages/12345/…, the space key is TEAM and the parent ID is 12345.'
+					: 'Open the parent page and look for the number after pageId= in its URL.')
 				.addText((text) =>
 					text
 						.setPlaceholder('12345')
@@ -178,12 +184,20 @@ export class ConfluenceSettingTab extends PluginSettingTab {
 			new Setting(row)
 				.addButton((btn) =>
 					btn
-						.setButtonText('Delete')
-						.setWarning()
-						.onClick(async () => {
-							this.plugin.settings.destinations.splice(i, 1);
-							await this.plugin.saveData(this.plugin.settings);
-							this.renderDestinations();
+						.setButtonText('Remove destination')
+						.onClick(() => {
+							new RemoveDestinationModal(this.app, dest, async () => {
+								const index = dests.indexOf(dest);
+								if (index < 0) return;
+								dests.splice(index, 1);
+								try {
+									await this.plugin.saveData(this.plugin.settings);
+								} catch {
+									dests.splice(index, 0, dest);
+									new Notice('Could not save settings. The destination was kept.');
+								}
+								this.renderDestinations();
+							}).open();
 						}),
 				);
 		}
@@ -272,6 +286,7 @@ export class ConfluenceSettingTab extends PluginSettingTab {
 	}
 
 	private renderCloudAuthFields(containerEl: HTMLElement): void {
+		this.cloudIdSetting = undefined;
 		containerEl.empty();
 
 		new Setting(containerEl)
@@ -319,17 +334,18 @@ export class ConfluenceSettingTab extends PluginSettingTab {
 		if (this.plugin.settings.cloudTokenType === 'scoped') this.renderCloudIdField(containerEl);
 	}
 
+	private updateCloudIdHint(): void {
+		const settings = this.plugin.settings;
+		const mismatch = settings.cloudId !== '' && settings.cloudIdSite !== cloudSiteOrigin(settings);
+		this.cloudIdSetting?.setDesc(mismatch
+			? `This Cloud ID was set for ${settings.cloudIdSite || 'another site'}. Press Detect or re-enter it for the URL above.`
+			: 'Identifies your site on the API gateway. Detect reads it from the site URL above.');
+	}
+
 	private renderCloudIdField(containerEl: HTMLElement): void {
 		const settings = this.plugin.settings;
-		const boundToOtherSite = settings.cloudId !== ''
-			&& settings.cloudIdSite !== cloudSiteOrigin(settings);
-		new Setting(containerEl)
+		this.cloudIdSetting = new Setting(containerEl)
 			.setName('Cloud ID')
-			.setDesc(
-				boundToOtherSite
-					? `This Cloud ID was set for ${settings.cloudIdSite || 'another site'}. Press Detect or re-enter it for the URL above.`
-					: 'Identifies your site on the API gateway. "Detect" reads it from the site URL above.',
-			)
 			.addText((text) => {
 				text.setPlaceholder('xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx')
 					.setValue(settings.cloudId)
@@ -337,12 +353,13 @@ export class ConfluenceSettingTab extends PluginSettingTab {
 						settings.cloudId = value.trim();
 						// A typed Cloud ID belongs to the site configured at the time it was typed.
 						settings.cloudIdSite = settings.cloudId === '' ? '' : cloudSiteOrigin(settings);
+						this.updateCloudIdHint();
 						await this.plugin.saveData(settings);
 					});
 			})
 			.addButton((button) =>
 				button.setButtonText('Detect').onClick(async () => {
-					button.setDisabled(true);
+					button.setDisabled(true).setButtonText('Detecting…');
 					try {
 						const site = siteBaseUrl(settings);
 						const origin = new URL(site).origin;
@@ -361,10 +378,11 @@ export class ConfluenceSettingTab extends PluginSettingTab {
 					} catch (error) {
 						new Notice(`Unable to detect the Cloud ID: ${error instanceof Error ? error.message : String(error)}`);
 					} finally {
-						button.setDisabled(false);
+						button.setDisabled(false).setButtonText('Detect');
 					}
 				}),
 			);
+		this.updateCloudIdHint();
 	}
 
 	private addPublishingSection(containerEl: HTMLElement): void {
@@ -401,5 +419,38 @@ export class ConfluenceSettingTab extends PluginSettingTab {
 						await this.plugin.saveData(this.plugin.settings);
 					}),
 			);
+	}
+}
+
+class RemoveDestinationModal extends Modal {
+	constructor(
+		app: App,
+		private readonly destination: Destination,
+		private readonly onConfirm: () => Promise<void>,
+	) {
+		super(app);
+	}
+
+	onOpen(): void {
+		const { label, spaceKey, parentPageId } = this.destination;
+		this.contentEl.style.overflowWrap = 'anywhere';
+		this.contentEl.createEl('strong', { text: label || spaceKey || 'Unnamed destination' });
+		this.contentEl.createDiv({
+			text: `Space: ${spaceKey || 'Not set'} · Parent page ID: ${parentPageId || 'Not set'}`,
+			cls: 'setting-item-description',
+		});
+		const warning = this.contentEl.createEl('p', {
+			text: 'Confluence pages and note metadata will be kept. Adding this destination again creates a new ID, so existing publications will no longer be linked to it.',
+		});
+		labelDialog(this, 'Remove destination?', warning);
+		const buttons = this.contentEl.createDiv({ cls: 'modal-button-container' });
+		const cancel = buttons.createEl('button', { text: 'Cancel' });
+		cancel.addEventListener('click', () => this.close());
+		const remove = buttons.createEl('button', { text: 'Remove destination', cls: 'mod-warning' });
+		remove.addEventListener('click', () => {
+			this.close();
+			void this.onConfirm();
+		}, { once: true });
+		cancel.focus();
 	}
 }

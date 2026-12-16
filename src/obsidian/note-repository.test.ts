@@ -140,7 +140,7 @@ it('skips only notes whose frontmatter cannot be parsed while listing publicatio
 	await expect(repository.listPublished(snapshot, 'filename')).resolves.toEqual([
 		expect.objectContaining({ path: 'valid.md' }),
 	]);
-	await expect(repository.listPublicationCandidates('dest-1')).resolves.toEqual([valid]);
+	await expect(repository.prepareReview('dest-1')).resolves.toEqual([valid]);
 });
 
 it('propagates vault I/O failures while listing publications', async () => {
@@ -158,4 +158,65 @@ it('propagates vault I/O failures while listing publications', async () => {
 		destinationId: 'dest-1', baseUrl: 'https://example.test/confluence',
 		spaceKey: 'DOC', parentPageId: 'parent-1',
 	}, 'filename')).rejects.toThrow('disk failed');
+});
+
+describe('reviewed notes', () => {
+	const record = {
+		destinationId: 'dest', baseUrl: 'https://example.test', spaceKey: 'DOC',
+		parentPageId: '800', destinationParentPageId: '42',
+		pageId: '801', pageUrl: 'https://example.test/pages/801',
+	};
+
+	function setup() {
+		const file = { path: 'Plan.md', basename: 'Plan', extension: 'md' } as TFile;
+		const frontmatter = {
+			'confluence-publications': {
+				dest: {
+					'base-url': record.baseUrl, 'space-key': record.spaceKey,
+					'parent-page-id': '800', 'destination-parent-page-id': '42',
+					'page-id': record.pageId, 'page-url': record.pageUrl,
+				},
+			},
+		};
+		const vault = {
+			file,
+			raw: `---\n${JSON.stringify(frontmatter)}\n---\nOriginal`,
+			getMarkdownFiles: () => [file],
+			getAbstractFileByPath: () => vault.file,
+			cachedRead: async () => vault.raw,
+		};
+		const repository = new ObsidianNoteRepository({ vault } as unknown as App);
+		return { vault, repository, file };
+	}
+
+	it('identifies the saved parent when reviewing an update or a single child', async () => {
+		for (const mode of ['update', 'current']) {
+			const { repository, file } = setup();
+			const files = await repository.prepareReview('dest', mode === 'update' ? undefined : [file]);
+			expect(files).toEqual([{ ...file, savedParentPageId: '800' }]);
+			expect(await repository.read(files[0])).toMatchObject({ body: 'Original' });
+		}
+	});
+
+	it('refuses a different file placed at the same path, even with identical content', async () => {
+		const { vault, repository, file } = setup();
+		const [ref] = await repository.prepareReview('dest', [file]);
+		vault.file = { ...file } as TFile;
+		await expect(repository.read(ref)).rejects.toThrow('changed or moved');
+		await expect(repository.writePublication(ref, record)).rejects.toThrow('changed or moved');
+	});
+
+	it('stops an update when its publication record disappears during review', async () => {
+		const { vault, repository } = setup();
+		const [ref] = await repository.prepareReview('dest');
+		vault.raw = 'Original';
+		await expect(repository.read(ref)).rejects.toThrow('Review the selection again');
+	});
+
+	it('does not write a publication record over an edit made during publishing', async () => {
+		const { vault, repository, file } = setup();
+		const [ref] = await repository.prepareReview('dest', [file]);
+		vault.raw += ' edited';
+		await expect(repository.writePublication(ref, record)).rejects.toThrow('changed or moved');
+	});
 });

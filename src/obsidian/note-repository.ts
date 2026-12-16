@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { parseYaml, type App, type TFile } from 'obsidian';
 import {
 	readLegacyPublication,
@@ -20,6 +21,10 @@ export interface NoteFileRef {
 	extension: string;
 }
 
+export interface ReviewedNote extends NoteFileRef {
+	savedParentPageId?: string;
+}
+
 export interface NoteRepository {
 	read(file: NoteFileRef): Promise<NoteInput>;
 	listMarkdownFiles(): NoteFileRef[];
@@ -31,7 +36,6 @@ export interface NoteRepository {
 		title: string;
 		record: PublicationRecord;
 	}>>;
-	listPublicationCandidates(destinationId: string): Promise<NoteFileRef[]>;
 	resolveLink(target: string, sourcePath: string): string | null;
 	readBinary(path: string): Promise<ArrayBuffer>;
 	writePublication(file: NoteFileRef, record: PublicationRecord): Promise<void>;
@@ -83,11 +87,19 @@ export function resolveNoteTitle(note: Pick<NoteInput, 'basename' | 'frontmatter
 }
 
 export class ObsidianNoteRepository implements NoteRepository {
+	// One repository per review and publish. A vault path can be reused by a different note.
+	private readonly reviewed = new Map<string, { file: TFile; digest: string }>();
+
 	constructor(private readonly app: App) {}
 
 	async read(file: NoteFileRef): Promise<NoteInput> {
 		const obsidianFile = this.getFile(file.path);
-		return parseNoteSource(file.path, file.basename, await this.app.vault.cachedRead(obsidianFile));
+		const raw = await this.app.vault.cachedRead(obsidianFile);
+		const expected = this.reviewed.get(file.path);
+		if (expected && (this.getFile(file.path) !== obsidianFile || digest(raw) !== expected.digest)) {
+			throw changedNote(file.path);
+		}
+		return parseNoteSource(file.path, file.basename, raw);
 	}
 
 	listMarkdownFiles(): NoteFileRef[] {
@@ -114,15 +126,22 @@ export class ObsidianNoteRepository implements NoteRepository {
 		return published;
 	}
 
-	async listPublicationCandidates(destinationId: string): Promise<NoteFileRef[]> {
-		const candidates: NoteFileRef[] = [];
-		for (const file of this.listMarkdownFiles()) {
-			const note = await this.readForVaultScan(file);
-			if (note === null) continue;
-			if (
-				readPublication(note.frontmatter, destinationId) !== null
-				|| readLegacyPublication(note.frontmatter) !== null
-			) candidates.push(file);
+	async prepareReview(destinationId: string, selection?: TFile[]): Promise<ReviewedNote[]> {
+		const files = (selection ?? this.app.vault.getMarkdownFiles()).map(file => ({
+			file, ref: toFileRef(file),
+		}));
+		const candidates: ReviewedNote[] = [];
+		for (const { file, ref } of files) {
+			if (this.getFile(ref.path) !== file) throw changedNote(ref.path);
+			const note = selection ? await this.read(ref) : await this.readForVaultScan(ref);
+			if (!note) continue;
+			const record = readPublication(note.frontmatter, destinationId);
+			if (!selection && !record && !readLegacyPublication(note.frontmatter)) continue;
+			if (this.getFile(ref.path) !== file) throw changedNote(ref.path);
+			this.reviewed.set(ref.path, { file, digest: digest(note.raw) });
+			const child = record?.destinationParentPageId !== undefined
+				&& record.parentPageId !== record.destinationParentPageId;
+			candidates.push(child ? { ...ref, savedParentPageId: record.parentPageId } : ref);
 		}
 		return candidates;
 	}
@@ -136,8 +155,10 @@ export class ObsidianNoteRepository implements NoteRepository {
 	}
 
 	async writePublication(file: NoteFileRef, record: PublicationRecord): Promise<void> {
+		if (this.reviewed.has(file.path)) await this.read(file);
 		const obsidianFile = this.getFile(file.path);
 		await this.app.fileManager.processFrontMatter(obsidianFile, (frontmatter) => {
+			if (this.getFile(file.path) !== obsidianFile) throw changedNote(file.path);
 			const next = updatePublicationFrontmatter(frontmatter, record);
 			for (const key of Object.keys(frontmatter)) delete frontmatter[key];
 			Object.assign(frontmatter, next);
@@ -146,6 +167,8 @@ export class ObsidianNoteRepository implements NoteRepository {
 
 	private getFile(path: string): TFile {
 		const file = this.app.vault.getAbstractFileByPath(path);
+		const expected = this.reviewed.get(path);
+		if (expected && (file !== expected.file || expected.file.path !== path)) throw changedNote(path);
 		if (file === null || !('extension' in file)) {
 			throw new Error(`Vault file not found: ${path}`);
 		}
@@ -164,4 +187,12 @@ export class ObsidianNoteRepository implements NoteRepository {
 
 function toFileRef(file: TFile): NoteFileRef {
 	return { path: file.path, basename: file.basename, extension: file.extension };
+}
+
+function digest(raw: string): string {
+	return createHash('sha256').update(raw).digest('hex');
+}
+
+function changedNote(path: string): Error {
+	return new Error(`Note changed or moved: ${path}. Review the selection again.`);
 }

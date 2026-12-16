@@ -63,7 +63,7 @@ Open Obsidian → Settings → Confluence Publisher.
 |---|---|
 | **Deployment** | `Server / Data Center` (default) or `Cloud (atlassian.net)`. |
 | **Confluence URL** | Server/DC: base URL including its context path if applicable. Cloud: the site URL; any path is replaced by `/wiki`, so `https://example.atlassian.net`, `https://example.atlassian.net/wiki`, and a pasted page URL are equivalent. HTTPS is required except for loopback development URLs. |
-| **Destinations** | One or more presets containing a label, Space Key, and direct Parent Page ID. Incomplete rows remain editable but cannot be selected for publishing. |
+| **Destinations** | One or more presets containing an optional label, Space Key, and direct Parent Page ID. Incomplete rows remain editable but cannot be selected for publishing. |
 | **Authentication** | Server/DC: Personal Access Token or Basic Auth. Cloud: account email and API token (sent as Basic Auth), stored separately from the Server/DC credentials so switching deployments never sends one product's credentials to the other. Choose **API token (classic)** or **API token with scopes**; see [Scoped API tokens](#scoped-api-tokens-cloud). |
 | **Strip frontmatter** | Remove YAML frontmatter from published content (enabled by default). |
 | **Title source** | Use the frontmatter `title` value when present, or use the note filename. |
@@ -71,6 +71,8 @@ Open Obsidian → Settings → Confluence Publisher.
 To find a Parent Page ID, open the target parent page and locate `pageId=123456` in its URL (Server/DC) or the number in `/wiki/spaces/KEY/pages/123456/...` (Cloud). On Cloud, the Space Key is the key shown in `/wiki/spaces/KEY/`; personal spaces use keys such as `~5f1a...`.
 
 Changing the label of a destination keeps its identity. Changing its space or parent makes existing publication records fail validation; add a new destination when it should represent a different target.
+
+**Remove destination** asks for confirmation. Removing a destination leaves Confluence pages and note metadata intact. Adding the same space and parent again generates a new destination ID, so it cannot update pages owned by the removed destination.
 
 ### Scoped API tokens (Cloud)
 
@@ -104,7 +106,13 @@ The Command Palette provides three commands:
 | **Publish current note to Confluence** | Publish the active Markdown note to a selected destination. The command is unavailable for non-Markdown files. |
 | **Update already published notes** | Choose a destination first, then update only notes recorded for that destination. Notes with validated legacy metadata are also migration candidates. |
 
-Only one publish can run at a time. The progress dialog's **Cancel** action stops new network work and waits for the current request to finish canceling.
+In **Publish selected notes**, filter by name or path. Section checkboxes affect matching notes in that section. Filtering or collapsing a section keeps your selections and shows how many are hidden. Choose **Review** to continue.
+
+All three commands show a final review, even with a single destination. If several destinations are available, search by label, space key, or parent page ID. Check the site, space, parent page ID, note paths, and any selected child pages before choosing **Publish**. Existing child pages show their saved parent ID when they will keep that parent. Use **Back** to edit a selection without losing the filter.
+
+Review reads the selected notes locally. If a note is moved, replaced, or edited while you review, the plugin stops at preflight. Start the command again to review the latest version.
+
+Only one publish can run at a time. **Cancel** stops new network work and waits for the current request to finish canceling. Completed changes are kept. The results dialog links to successfully published pages and brings the first error into view if any occurred. If Confluence accepted an update but the local publication record could not be saved, the results count the page as published and flag the unsaved record separately.
 
 ### Publication frontmatter
 

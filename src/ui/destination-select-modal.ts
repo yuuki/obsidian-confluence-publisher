@@ -14,11 +14,11 @@ export class DestinationSelectModal extends SuggestModal<ConfluenceDestination> 
 		super(app);
 		this.destinations = destinations;
 		this.onChoose_ = onChoose;
-		this.setPlaceholder('Select a publish destination...');
+		this.setPlaceholder('Find by label, space key or parent page ID');
 	}
 
 	getSuggestions(query: string): ConfluenceDestination[] {
-		const lower = query.toLowerCase();
+		const lower = query.trim().toLowerCase();
 		const valid = this.destinations.filter((destination) =>
 			validateDestination(destination).length === 0,
 		);
@@ -26,7 +26,8 @@ export class DestinationSelectModal extends SuggestModal<ConfluenceDestination> 
 		return valid.filter(
 			(d) =>
 				d.label.toLowerCase().includes(lower) ||
-				d.spaceKey.toLowerCase().includes(lower),
+				d.spaceKey.toLowerCase().includes(lower) ||
+				d.parentPageId.toLowerCase().includes(lower),
 		);
 	}
 
