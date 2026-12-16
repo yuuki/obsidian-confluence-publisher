@@ -70,8 +70,7 @@ export interface PublishOptions {
 }
 
 export interface OverwriteReview extends OverwriteTarget {
-	currentTitle: string;
-	newTitle: string;
+	title: string;
 	pageUrl: string;
 }
 
@@ -105,8 +104,7 @@ export class Publisher {
 		return {
 			pageId: page.id,
 			version: page.version,
-			currentTitle: page.title,
-			newTitle: note.title,
+			title: page.title,
 			pageUrl: pageUrl(baseUrl, page.id, page.webui),
 		};
 	}
@@ -365,7 +363,7 @@ export class Publisher {
 					signal.throwIfAborted();
 					// Decide again from the fresh page, which may have been renamed since planning.
 					const { note } = item.planned;
-					const title = overwrite !== undefined ? note.title : publicationTitle(note, current);
+					const title = overwrite !== undefined ? current.title : publicationTitle(note, current);
 					await this.dependencies.repository.updatePage(
 						item.pageId,
 						title,
@@ -382,8 +380,10 @@ export class Publisher {
 						// A title-based webui link from before a rename can point to the wrong page.
 						pageUrl: pageUrl(plan.snapshot.baseUrl, item.pageId,
 							current.title === title ? current.webui ?? item.webui : null),
-						// After a rename in Confluence, keep the old value so the rename stays detectable.
-						pageTitle: title === note.title ? title : note.publication?.pageTitle,
+						// For a kept Confluence title, keep the old value so the rename stays detectable.
+						// An overwrite drops it: a stale value could match and rename the page next time.
+						pageTitle: title === note.title ? title
+							: overwrite !== undefined ? undefined : note.publication?.pageTitle,
 					};
 					try {
 						await this.dependencies.notes.writePublication(item.file, record);

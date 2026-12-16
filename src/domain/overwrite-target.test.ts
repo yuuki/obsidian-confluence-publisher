@@ -63,10 +63,10 @@ describe('planOverwrite', () => {
 		destinationId: 'dest-1', baseUrl: server, spaceKey: 'DOC', parentPageId: '42', pageId: '800', pageUrl: 'x',
 	};
 
-	it('claims an unmanaged page and keeps its parent', async () => {
+	it('claims an unmanaged page and keeps its title and parent', async () => {
 		const { plan } = await run({ page: { parentPageId: '77' } });
 		expect(plan.pages).toEqual([expect.objectContaining({
-			pageId: '900', operation: 'update', claimOwnership: true, parentPageId: '77',
+			pageId: '900', title: 'Old', operation: 'update', claimOwnership: true, parentPageId: '77',
 		})]);
 	});
 
@@ -75,9 +75,14 @@ describe('planOverwrite', () => {
 		expect(plan.pages[0].claimOwnership).toBe(false);
 	});
 
-	it('finds a display URL by title and allows keeping that title', async () => {
-		const { page } = await run({ reference: { spaceKey: 'DOC', title: 'Old' }, note: { title: 'Old' }, sameTitle: [target] });
+	it('finds a display URL by title', async () => {
+		const { page } = await run({ reference: { spaceKey: 'DOC', title: 'Old' }, sameTitle: [target] });
 		expect(page.id).toBe('900');
+	});
+
+	it('ignores another page that uses the note title, which is not applied', async () => {
+		const { plan } = await run({ sameTitle: [{ ...target, id: '901', title: 'New' }] });
+		expect(plan.pages[0].title).toBe('Old');
 	});
 
 	it('replaces a saved record whose page no longer exists', async () => {
@@ -95,7 +100,6 @@ describe('planOverwrite', () => {
 		['a note with a live page elsewhere', {
 			note: { publication: record }, others: [{ ...target, id: '800' }],
 		}, 'already published to page 800'],
-		['a title used by another page', { sameTitle: [{ ...target, id: '901' }] }, 'already titled "New"'],
 		['an unresolved image', { note: { images: [{ sourcePath: 'a.png', resolvedPath: null }] } }, 'Unable to resolve image'],
 	] satisfies Array<[string, Parameters<typeof run>[0], string]>)('rejects %s', async (_case, options, message) => {
 		await expect(run(options)).rejects.toThrow(message);

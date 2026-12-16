@@ -96,17 +96,10 @@ export async function planOverwrite(input: {
 		throw new Error(`This note is already published to page ${savedPageId} at this destination. Overwriting another page would leave that page unmanaged.`);
 	}
 
-	// Titles are unique within a space, so a taken title would fail after the page was claimed.
 	signal.throwIfAborted();
-	const sameTitle = await repository.findPagesByTitle(snapshot.spaceKey, note.title, signal);
-	signal.throwIfAborted();
-	if (sameTitle.some((candidate) => candidate.id !== page.id)) {
-		throw new Error(`Another page in space ${snapshot.spaceKey} is already titled "${note.title}". Change the note title first.`);
-	}
-
 	const planned: PlannedPage = {
 		note,
-		title: note.title,
+		title: page.title,
 		...(page.parentPageId === snapshot.parentPageId ? {} : { parentPageId: page.parentPageId }),
 		pageId: page.id,
 		operation: 'update',

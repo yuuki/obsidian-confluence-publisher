@@ -584,15 +584,15 @@ it.each([
 	expect(mimeTypeForPath(path)).toBe(expected);
 });
 
-/** Gives first.md a saved publication to page-1 whose last title set by the plugin is known. */
-function recordFirst(deps: ReturnType<typeof dependencies>, pageTitle: string): void {
+/** Gives first.md a saved publication with the last title set by the plugin. */
+function recordFirst(deps: ReturnType<typeof dependencies>, pageTitle?: string, pageId = 'page-1'): void {
 	const read = vi.mocked(deps.notes.read).getMockImplementation()!;
 	vi.mocked(deps.notes.read).mockImplementation(async (ref) => {
 		const note = await read(ref);
 		return ref.path !== 'first.md' ? note : { ...note, frontmatter: { ...note.frontmatter,
 			'confluence-publications': { 'dest-1': {
 				'base-url': 'https://example.test/confluence', 'space-key': 'DOC', 'parent-page-id': 'parent-1',
-				'page-id': 'page-1', 'page-url': 'https://example.test/confluence/x', 'page-title': pageTitle,
+				'page-id': pageId, 'page-url': 'https://example.test/confluence/x', 'page-title': pageTitle,
 			} },
 		} };
 	});
@@ -665,7 +665,7 @@ describe('Publisher overwrite', () => {
 			.inspectOverwrite(file('first.md'), destination(), reference, signal());
 
 		expect(review).toEqual({
-			pageId: '900', version: 7, currentTitle: 'Written by hand', newTitle: 'First',
+			pageId: '900', version: 7, title: 'Written by hand',
 			pageUrl: 'https://example.test/confluence/display/DOC/Written+by+hand',
 		});
 		for (const write of [remote.createPage, remote.setPageOwnership, remote.updatePage, remote.putAttachment]) {
@@ -673,7 +673,7 @@ describe('Publisher overwrite', () => {
 		}
 	});
 
-	it('claims the reviewed page, replaces it, and records its own parent', async () => {
+	it('claims the reviewed page, replaces its body, and keeps its title and parent', async () => {
 		const remote = remoteWith(manual());
 		const deps = dependencies(remote);
 
@@ -685,13 +685,36 @@ describe('Publisher overwrite', () => {
 		expect(remote.setPageOwnership).toHaveBeenCalledWith(
 			'900', { schemaVersion: 1, destinationId: 'dest-1', sourcePath: 'first.md' }, expect.any(AbortSignal),
 		);
-		expect(remote.updatePage).toHaveBeenCalledWith('900', 'First', expect.any(String), 7, expect.any(AbortSignal));
+		expect(remote.updatePage).toHaveBeenCalledWith('900', 'Written by hand', expect.any(String), 7, expect.any(AbortSignal));
 		expect(vi.mocked(remote.setPageOwnership).mock.invocationCallOrder[0])
 			.toBeLessThan(vi.mocked(remote.updatePage).mock.invocationCallOrder[0]);
 		expect(deps.notes.writePublication).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
-			pageId: '900', parentPageId: 'other-parent', destinationParentPageId: 'parent-1', pageTitle: 'First',
+			pageId: '900', parentPageId: 'other-parent', destinationParentPageId: 'parent-1', pageTitle: undefined,
+			pageUrl: 'https://example.test/confluence/display/DOC/Written+by+hand',
 		}));
 		expect(events[events.length - 1]).toEqual({ type: 'complete', succeeded: 1, failed: 0 });
+	});
+
+	it.each(['page-1', '900'])('keeps the title on the next publish despite a title recorded for %s', async (recordedPage) => {
+		const remote = remoteWith(manual({
+			parentPageId: 'parent-1',
+			ownership: { schemaVersion: 1, destinationId: 'dest-1', sourcePath: 'first.md' },
+		}));
+		const deps = dependencies(remote);
+		recordFirst(deps, 'Written by hand', recordedPage);
+
+		await overwriteFirst(remote, deps);
+		const [, record] = vi.mocked(deps.notes.writePublication).mock.calls[0];
+		expect(record).toMatchObject({ pageId: '900' });
+		expect(record.pageTitle).toBeUndefined();
+
+		const next = dependencies(remote);
+		recordFirst(next, record.pageTitle, record.pageId);
+		await collect(new Publisher(next).publish([file('first.md')], destination(), signal()));
+		expect(remote.updatePage).toHaveBeenCalledTimes(2);
+		expect(remote.updatePage).toHaveBeenLastCalledWith(
+			'900', 'Written by hand', expect.any(String), 7, expect.any(AbortSignal),
+		);
 	});
 
 	it('lets a normal publish update the page afterwards', async () => {
