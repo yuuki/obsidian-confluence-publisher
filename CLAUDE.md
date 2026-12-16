@@ -16,7 +16,7 @@ After building, reload Obsidian (`Ctrl/Cmd+R`) to load the new bundle.
 
 ## Product boundary
 
-This is a desktop-only Obsidian plugin for Confluence Server/Data Center REST API v1. It outputs one committed `main.js` bundle and relies on Node.js `http`, `https`, and `crypto`, which are externalized by esbuild. Confluence Cloud and mobile Obsidian are outside scope.
+This is a desktop-only Obsidian plugin for Confluence Server/Data Center (REST API v1) and Confluence Cloud (REST API v2, plus the v1 attachment upload endpoints that v2 lacks). The `deployment` setting selects the repository implementation. It outputs one committed `main.js` bundle and relies on Node.js `http`, `https`, and `crypto`, which are externalized by esbuild. Mobile Obsidian is outside scope.
 
 ## Architecture
 
@@ -36,7 +36,9 @@ src/domain/             src/converter/
         |              |
         +-------+------+
                 v
-src/confluence/repository.ts   Confluence pages, ownership properties, attachments
+src/confluence/repository.ts   Server/DC: pages, ownership properties, attachments (v1)
+src/confluence/cloud-repository.ts  Cloud: v2 pages/properties/attachment listing, v1 upload
+src/confluence/connection-factory.ts Settings -> site URL, request URL, repository
                 |
                 v
 src/confluence/transport.ts    Node HTTP(S), timeout, abort, response validation
@@ -65,6 +67,14 @@ Partial publishes load destination-matching publication records from the vault s
 ### Confluence boundary
 
 `src/confluence/repository.ts` implements REST semantics over an injectable transport: page lookup/create/update/delete, ownership content properties, paginated attachments, create-versus-update upload endpoints, and safe multipart bodies. Existing generated-name attachments are updated on every publish.
+
+`src/confluence/cloud-repository.ts` extends the Server/DC repository for Confluence Cloud. Most v1 content endpoints are deprecated on Cloud, so it uses REST API v2 for page lookup/create/update/delete, title search, ownership properties, and attachment listing, and inherits the v1 attachment upload path because v2 has no upload endpoint. v2 identifies spaces by ID, so the repository resolves and caches space key ↔ space ID; the domain keeps using space keys. v2 `_links.next` already contains the `/wiki` context path, which is stripped before the transport prefixes it again; absolute next links are accepted only for the configured origin. Pages whose v2 `status` is not `current` are reported as missing, because a v2 PUT with `status: current` restores a trashed or archived page without writing its body. `deletePage` (rollback only) trashes the page and then attempts a best-effort purge.
+
+`src/domain/connection.ts` derives the site base URL, which identifies publications and builds page links, (any Cloud URL is reduced to `<origin>/wiki`, so a bare site URL, the `/wiki` URL, and a pasted page URL yield the same publication identity) and the Authorization header (Cloud always uses Basic Auth with the separate `cloudEmail` and `cloudApiToken` settings, never the Server/DC `username`/`password`). With `cloudTokenType: 'scoped'`, `apiBaseUrl` sends requests to the Atlassian API gateway (`https://api.atlassian.com/ex/confluence/<cloudId>/wiki`) because scoped tokens are rejected on the site URL; the site URL remains the publication identity. `cloudIdSite` binds the Cloud ID to the site origin it was detected or typed for; `apiBaseUrl` refuses a mismatch so a stale Cloud ID can never route writes to another site. `siteBaseUrl` rejects the `api.atlassian.com` gateway as a site URL. `src/confluence/cloud-id.ts` fills in the Cloud ID from the public `/_edge/tenant_info` endpoint only when the user presses Detect; publishing never depends on it.
+
+`src/confluence/connection-factory.ts` turns settings into `{ siteUrl, requestUrl, repository }` and validates everything before a request is possible. `main.ts` calls it before opening the progress dialog and passes `siteUrl` (never `requestUrl`) to the Publisher; `connection-factory.test.ts` pins that identity across token types.
+
+`ConfluenceCloudRepository` receives both URLs: it accepts pagination links from either origin and strips either context path (gateway path first, then `/wiki`).
 
 `src/confluence/transport.ts` accepts HTTPS and loopback-only HTTP, never follows redirects, applies a 30-second default timeout and `AbortSignal`, limits response size, and validates HTTP status, content type, and JSON. Keep authentication construction outside the transport; diagnostics must not expose credentials.
 

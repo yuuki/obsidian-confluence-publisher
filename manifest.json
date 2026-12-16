@@ -3,7 +3,7 @@
   "name": "Confluence Publisher",
   "version": "0.2.0",
   "minAppVersion": "1.0.0",
-  "description": "Publish selected Obsidian notes to Confluence Server/Data Center with images and wikilink preservation",
+  "description": "Publish selected Obsidian notes to Confluence Cloud and Server/Data Center with images and wikilink preservation",
   "author": "yuuk1",
   "isDesktopOnly": true
 }

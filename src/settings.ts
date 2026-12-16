@@ -1,7 +1,13 @@
 import { randomUUID } from 'crypto';
-import { App, PluginSettingTab, Setting, Plugin } from 'obsidian';
+import { App, Notice, PluginSettingTab, Setting, Plugin } from 'obsidian';
+import { detectCloudId } from './confluence/cloud-id';
+import { cloudSiteOrigin, siteBaseUrl } from './domain/connection';
 import type { Destination } from './domain/publication';
-import type { ConfluencePublisherSettings } from './domain/settings';
+import type {
+	CloudTokenType,
+	ConfluenceDeployment,
+	ConfluencePublisherSettings,
+} from './domain/settings';
 import { validateDestination } from './domain/validation';
 
 export { DEFAULT_SETTINGS, migrateSettings } from './domain/settings';
@@ -36,13 +42,34 @@ export class ConfluenceSettingTab extends PluginSettingTab {
 		containerEl.createEl('h3', { text: 'Connection' });
 
 		new Setting(containerEl)
+			.setName('Deployment')
+			.setDesc('Confluence Cloud uses REST API v2 and API token authentication.')
+			.addDropdown((dropdown) =>
+				dropdown
+					.addOption('datacenter', 'Server / Data Center')
+					.addOption('cloud', 'Cloud (atlassian.net)')
+					.setValue(this.plugin.settings.deployment)
+					.onChange(async (value) => {
+						this.plugin.settings.deployment = value as ConfluenceDeployment;
+						await this.plugin.saveData(this.plugin.settings);
+						this.display();
+					}),
+			);
+
+		const cloud = this.plugin.settings.deployment === 'cloud';
+		const placeholder = cloud
+			? 'https://your-site.atlassian.net/wiki'
+			: 'https://confluence.example.com';
+		new Setting(containerEl)
 			.setName('Confluence URL')
 			.setDesc(
-				'Base URL of your Confluence Server/DC instance (e.g. https://confluence.example.com)',
+				cloud
+					? 'Your Atlassian site URL (e.g. https://your-site.atlassian.net). Any path is replaced by "/wiki".'
+					: 'Base URL of your Confluence Server/DC instance, including its context path if any',
 			)
 			.addText((text) =>
 				text
-					.setPlaceholder('https://confluence.example.com')
+					.setPlaceholder(placeholder)
 					.setValue(this.plugin.settings.confluenceUrl)
 					.onChange(async (value) => {
 						this.plugin.settings.confluenceUrl = value.replace(
@@ -165,6 +192,12 @@ export class ConfluenceSettingTab extends PluginSettingTab {
 	private addAuthSection(containerEl: HTMLElement): void {
 		containerEl.createEl('h3', { text: 'Authentication' });
 
+		if (this.plugin.settings.deployment === 'cloud') {
+			this.authContainerEl = containerEl.createDiv();
+			this.renderCloudAuthFields(this.authContainerEl);
+			return;
+		}
+
 		new Setting(containerEl)
 			.setName('Authentication type')
 			.setDesc('Choose between Personal Access Token or Basic Auth')
@@ -236,6 +269,102 @@ export class ConfluenceSettingTab extends PluginSettingTab {
 						});
 				});
 		}
+	}
+
+	private renderCloudAuthFields(containerEl: HTMLElement): void {
+		containerEl.empty();
+
+		new Setting(containerEl)
+			.setName('API token type')
+			.setDesc('Scoped tokens are sent through the Atlassian API gateway (api.atlassian.com) and need the Cloud ID.')
+			.addDropdown((dropdown) =>
+				dropdown
+					.addOption('classic', 'API token (classic)')
+					.addOption('scoped', 'API token with scopes')
+					.setValue(this.plugin.settings.cloudTokenType)
+					.onChange(async (value) => {
+						this.plugin.settings.cloudTokenType = value as CloudTokenType;
+						await this.plugin.saveData(this.plugin.settings);
+						this.renderCloudAuthFields(containerEl);
+					}),
+			);
+
+		new Setting(containerEl)
+			.setName('Email')
+			.setDesc('Email address of your Atlassian account')
+			.addText((text) =>
+				text
+					.setPlaceholder('you@example.com')
+					.setValue(this.plugin.settings.cloudEmail)
+					.onChange(async (value) => {
+						this.plugin.settings.cloudEmail = value.trim();
+						await this.plugin.saveData(this.plugin.settings);
+					}),
+			);
+
+		new Setting(containerEl)
+			.setName('API token')
+			.setDesc('Create one at id.atlassian.com → Security → API tokens')
+			.addText((text) => {
+				text.inputEl.type = 'password';
+				text.inputEl.autocomplete = 'off';
+				text.setPlaceholder('Enter your API token')
+					.setValue(this.plugin.settings.cloudApiToken)
+					.onChange(async (value) => {
+						this.plugin.settings.cloudApiToken = value.trim();
+						await this.plugin.saveData(this.plugin.settings);
+					});
+			});
+
+		if (this.plugin.settings.cloudTokenType === 'scoped') this.renderCloudIdField(containerEl);
+	}
+
+	private renderCloudIdField(containerEl: HTMLElement): void {
+		const settings = this.plugin.settings;
+		const boundToOtherSite = settings.cloudId !== ''
+			&& settings.cloudIdSite !== cloudSiteOrigin(settings);
+		new Setting(containerEl)
+			.setName('Cloud ID')
+			.setDesc(
+				boundToOtherSite
+					? `This Cloud ID was set for ${settings.cloudIdSite || 'another site'}. Press Detect or re-enter it for the URL above.`
+					: 'Identifies your site on the API gateway. "Detect" reads it from the site URL above.',
+			)
+			.addText((text) => {
+				text.setPlaceholder('xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx')
+					.setValue(settings.cloudId)
+					.onChange(async (value) => {
+						settings.cloudId = value.trim();
+						// A typed Cloud ID belongs to the site configured at the time it was typed.
+						settings.cloudIdSite = settings.cloudId === '' ? '' : cloudSiteOrigin(settings);
+						await this.plugin.saveData(settings);
+					});
+			})
+			.addButton((button) =>
+				button.setButtonText('Detect').onClick(async () => {
+					button.setDisabled(true);
+					try {
+						const site = siteBaseUrl(settings);
+						const origin = new URL(site).origin;
+						const cloudIdBefore = settings.cloudId;
+						const cloudId = await detectCloudId(site, undefined, 10_000);
+						// Ignore a late answer if the URL or Cloud ID changed while it was pending.
+						if (cloudSiteOrigin(settings) !== origin || settings.cloudId !== cloudIdBefore) {
+							new Notice('Settings changed while detecting the Cloud ID. Press Detect again.');
+							return;
+						}
+						settings.cloudId = cloudId;
+						settings.cloudIdSite = origin;
+						await this.plugin.saveData(settings);
+						if (containerEl.isConnected) this.renderCloudAuthFields(containerEl);
+						new Notice(`Cloud ID detected: ${cloudId}`);
+					} catch (error) {
+						new Notice(`Unable to detect the Cloud ID: ${error instanceof Error ? error.message : String(error)}`);
+					} finally {
+						button.setDisabled(false);
+					}
+				}),
+			);
 	}
 
 	private addPublishingSection(containerEl: HTMLElement): void {

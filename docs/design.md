@@ -13,11 +13,13 @@ The central design goal is not merely to make publication succeed. It is to make
 The supported environment is intentionally narrow:
 
 - Obsidian desktop, where Node.js built-in modules are available.
-- Confluence Server or Data Center with REST API v1.
+- Confluence Server or Data Center with REST API v1, or Confluence Cloud with REST API v2 (attachment uploads still use the v1 endpoints, which v2 does not replace).
 - A flat publication hierarchy in which every managed page is a direct child of the configured parent page.
 - One committed `main.js` bundle for Obsidian and BRAT distribution.
 
-Confluence Cloud, Obsidian mobile, automatic remote deletion, folder-to-page hierarchy mapping, and note transclusion are outside the current scope. Adding any of them would change core assumptions described below and requires a new design review.
+Obsidian mobile, automatic remote deletion, folder-to-page hierarchy mapping, and note transclusion are outside the current scope. Adding any of them would change core assumptions described below and requires a new design review.
+
+Cloud support is confined to the Confluence boundary: `ConfluenceCloudRepository` implements the same `PublishRepository` port, translating space keys to v2 space IDs, so the planner, ownership model, and publication records are shared with Server/Data Center. Any Cloud URL is reduced to `<origin>/wiki` before it becomes part of a destination snapshot, so records stay stable regardless of how the URL was typed. Scoped API tokens only change where requests are sent (the `api.atlassian.com` gateway addressed by Cloud ID); the site URL remains the publication identity, so a token type switch never invalidates records. Non-`current` v2 pages (trashed, archived, draft) are reported as missing so that an update can never degrade into a status-only restore.
 
 ## Architectural overview
 
