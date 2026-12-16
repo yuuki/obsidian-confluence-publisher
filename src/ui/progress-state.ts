@@ -18,7 +18,7 @@ export function initialProgressState(): ProgressState {
 		failed: 0,
 		done: false,
 		cancelled: false,
-		label: 'Preparing...',
+		label: 'Checking notes and destination…',
 	};
 }
 
@@ -53,16 +53,19 @@ export function reduceProgress(state: ProgressState, event: ProgressEvent): Prog
 				failed: event.failed,
 				done: true,
 				cancelled: true,
-				label: 'Publishing cancelled.',
+				label: event.succeeded || event.failed
+					? `Cancelled · ${event.succeeded} published, ${event.failed} failed`
+					: 'Cancelled before any pages finished.',
 			};
 		case 'complete':
 			return {
 				...state,
-				completedPages: state.totalPages,
 				succeeded: event.succeeded,
 				failed: event.failed,
 				done: true,
-				label: `Done — ${event.succeeded} succeeded, ${event.failed} failed`,
+				label: event.failed
+					? `${event.succeeded} published, ${event.failed} failed`
+					: `${event.succeeded} page${event.succeeded === 1 ? '' : 's'} published`,
 			};
 		case 'page-created':
 		case 'attachment-created':

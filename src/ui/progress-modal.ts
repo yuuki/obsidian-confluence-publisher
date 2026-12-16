@@ -22,88 +22,82 @@ export class ProgressModal extends Modal {
 
 	onOpen(): void {
 		const { contentEl } = this;
-		contentEl.empty();
 		contentEl.addClass('confluence-progress');
-		contentEl.createEl('h2', { text: 'Publishing to Confluence' });
+		this.titleEl.textContent = 'Publishing to Confluence';
+		this.statusEl = contentEl.createDiv({ cls: 'confluence-progress-status', text: this.state.label });
+		this.statusEl.setAttribute('role', 'status');
 
-		this.statusEl = contentEl.createDiv({ cls: 'confluence-progress-status' });
-		this.statusEl.textContent = this.state.label;
-
-		this.progressBar = contentEl.createEl('progress', {
-			cls: 'confluence-progress-bar',
-		});
-		this.progressBar.max = 100;
-		this.progressBar.value = 0;
+		this.progressBar = contentEl.createEl('progress', { cls: 'confluence-progress-bar' });
+		this.progressBar.setAttribute('aria-label', 'Pages processed');
 		this.progressBar.style.width = '100%';
-		this.progressBar.style.height = '8px';
 
 		this.logEl = contentEl.createDiv({ cls: 'confluence-progress-log' });
-		this.logEl.style.maxHeight = '300px';
-		this.logEl.style.overflowY = 'auto';
-		this.logEl.style.marginTop = '12px';
-		this.logEl.style.fontSize = '0.85em';
-
-		this.actionBtn = contentEl.createEl('button', {
-			text: 'Cancel',
-			cls: 'mod-cta',
-		});
-		this.actionBtn.style.marginTop = '12px';
+		this.logEl.style.cssText = 'max-height:40vh;overflow-y:auto;overflow-wrap:anywhere;margin-top:12px;font-size:var(--font-ui-small);user-select:text';
+		const buttons = contentEl.createDiv({ cls: 'modal-button-container' });
+		this.actionBtn = buttons.createEl('button', { text: 'Cancel' });
 		this.actionBtn.addEventListener('click', () => {
-			if (this.state.done) this.close();
-			else this.cancel();
+			if (this.state.done) {
+				this.close();
+				return;
+			}
+			this.actionBtn.disabled = true;
+			this.actionBtn.textContent = 'Cancelling…';
+			this.statusEl.textContent = 'Waiting for the current operation to stop…';
+			this.cancel();
 		});
 	}
 
 	handleEvent(event: ProgressEvent): void {
+		if (this.state.done) return;
+		const previous = this.state;
+		this.state = reduceProgress(previous, event);
 		this.appendEvent(event);
-		this.state = reduceProgress(this.state, event);
-		this.statusEl.textContent = this.state.label;
-		this.progressBar.value = progressPercent(this.state);
-		if (this.state.done) this.actionBtn.textContent = 'Close';
+		if (this.state === previous) return;
+		if (this.state.totalPages > 0) {
+			this.progressBar.max = this.state.totalPages;
+			this.progressBar.value = this.state.completedPages;
+		}
+		if (this.state.done) {
+			this.titleEl.textContent = 'Confluence publish results';
+			this.progressBar.hidden = this.state.totalPages === 0;
+			this.actionBtn.disabled = false;
+			this.actionBtn.textContent = 'Close';
+			this.actionBtn.addClass('mod-cta');
+			const error = this.logEl.querySelector<HTMLElement>('.confluence-log-error');
+			if (error) error.scrollIntoView({ block: 'nearest' });
+		}
+		if (!this.actionBtn.disabled) this.statusEl.textContent = this.state.label;
 	}
 
 	private appendEvent(event: ProgressEvent): void {
+		if (event.type === 'planned' || event.type === 'cancelled' || event.type === 'complete') return;
+		const { logEl } = this;
+		const atBottom = logEl.scrollHeight - logEl.clientHeight - logEl.scrollTop < 2;
+		const line = logEl.createDiv({ cls: 'confluence-log-line' });
+		line.style.padding = '4px 0';
 		switch (event.type) {
 			case 'page-created':
-				this.appendLog('created', event.title);
+				line.textContent = `Placeholder created · ${event.title}`;
 				break;
 			case 'attachment-created':
 			case 'attachment-updated':
-				this.appendLog('image', event.filename);
+				line.textContent = `Image uploaded · ${event.filename}`;
 				break;
 			case 'page-updated':
-				this.appendLog('updated', event.title);
+				line.appendText('Published · ');
+				line.createEl('a', { text: event.title, href: event.pageUrl, cls: 'external-link' });
 				break;
 			case 'failed':
-				this.appendLog('error', `${event.title ?? 'Publish'}: ${event.error}`);
-				break;
-			case 'planned':
-			case 'cancelled':
-			case 'complete':
+				line.addClass('confluence-log-error');
+				line.style.color = 'var(--text-error)';
+				line.textContent = event.title ? `${event.title}: ${event.error}` : event.error;
 				break;
 		}
-	}
-
-	private appendLog(
-		kind: 'created' | 'updated' | 'image' | 'error',
-		message: string,
-	): void {
-		const line = this.logEl.createDiv({ cls: 'confluence-log-line' });
-		const icon = { created: '\u2795', updated: '\u2705', image: '\uD83D\uDDBC', error: '\u274C' }[kind];
-		line.style.padding = '2px 0';
-		if (kind === 'error') line.style.color = 'var(--text-error, #e53e3e)';
-		line.textContent = `${icon} ${message}`;
-		this.logEl.scrollTop = this.logEl.scrollHeight;
+		if (atBottom) logEl.scrollTop = logEl.scrollHeight;
 	}
 
 	onClose(): void {
 		if (!this.state.done) this.cancel();
 		this.contentEl.empty();
 	}
-}
-
-function progressPercent(state: ProgressState): number {
-	if (state.done) return 100;
-	if (state.totalPages === 0) return 0;
-	return Math.round((state.completedPages / state.totalPages) * 100);
 }

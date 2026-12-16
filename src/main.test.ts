@@ -1,0 +1,65 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { App, Command, PluginManifest, TFile } from 'obsidian';
+import ConfluencePublisherPlugin from './main';
+import { DEFAULT_SETTINGS } from './domain/settings';
+import { ObsidianNoteRepository } from './obsidian/note-repository';
+import { Publisher } from './publisher';
+import { FileSelectModal } from './ui/file-select-modal';
+import { PublishReviewModal } from './ui/publish-review-modal';
+
+vi.mock('obsidian', () => ({
+	Plugin: class {
+		addCommand(command: Command) { return command; }
+		addSettingTab() {}
+		loadData() { return DEFAULT_SETTINGS; }
+	},
+	PluginSettingTab: class {},
+	Modal: class { open() {} close() {} },
+	SuggestModal: class {},
+}));
+
+vi.mock('./ui/file-select-modal');
+vi.mock('./ui/publish-review-modal');
+
+describe('publish review', () => {
+	it.each(['publish-current', 'publish-selected', 'update-published'])(
+		'waits for confirmation and uses the reviewed target for %s', async (id) => {
+			const file = { path: 'Team/Plan.md', basename: 'Plan', extension: 'md' } as TFile;
+			const plugin = new ConfluencePublisherPlugin({} as App, {} as PluginManifest);
+			const commands = vi.spyOn(plugin, 'addCommand');
+			await plugin.onload();
+			plugin.app = { workspace: { getActiveFile: () => file } } as App;
+			const destination = { id: 'target', label: 'Team', spaceKey: 'DOC', parentPageId: '42' };
+			plugin.settings = {
+				...DEFAULT_SETTINGS, destinations: [destination],
+				confluenceUrl: 'https://example.test', token: 'test',
+			};
+			vi.spyOn(ObsidianNoteRepository.prototype, 'listPublicationCandidates').mockResolvedValue([file]);
+			const publish = vi.spyOn(Publisher.prototype, 'publish').mockImplementation(async function* () {});
+			vi.mocked(PublishReviewModal).mockClear();
+			const command = commands.mock.calls.find(([cmd]) => cmd.id === id)![0];
+			if (command.checkCallback) command.checkCallback(false);
+			else command.callback!();
+			if (id === 'publish-selected') {
+				const [, submit] = vi.mocked(FileSelectModal).mock.calls[0];
+				submit({ files: [file], mainFile: file, outgoingChildPaths: new Set() });
+			}
+			await Promise.resolve();
+
+			expect(PublishReviewModal).toHaveBeenCalledOnce();
+			const [, review, confirm] = vi.mocked(PublishReviewModal).mock.calls[0];
+			expect(review).toMatchObject({
+				site: 'https://example.test', destination, files: [{ path: 'Team/Plan.md' }],
+				canGoBack: id === 'publish-selected',
+			});
+			expect(publish).not.toHaveBeenCalled();
+			file.path = 'Moved.md';
+			destination.spaceKey = 'OTHER';
+			confirm();
+			expect(publish).toHaveBeenCalledWith(
+				[expect.objectContaining({ path: 'Team/Plan.md' })],
+				expect.objectContaining({ spaceKey: 'DOC' }), expect.any(AbortSignal), expect.anything(),
+			);
+		},
+	);
+});

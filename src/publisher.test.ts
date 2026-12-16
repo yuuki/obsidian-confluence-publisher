@@ -488,8 +488,9 @@ describe('Publisher', () => {
 	])('stores only a safe page URL for webui %s', async (webui, expected) => {
 		const remote = fakeRepository({ webui });
 		const deps = dependencies(remote);
-		await collect(new Publisher(deps).publish([file('first.md')], destination(), signal()));
+		const events = await collect(new Publisher(deps).publish([file('first.md')], destination(), signal()));
 
+		expect(events).toContainEqual(expect.objectContaining({ type: 'page-updated', pageUrl: expected }));
 		expect(deps.notes.writePublication).toHaveBeenCalledWith(
 			expect.anything(),
 			expect.objectContaining({ pageUrl: expected }),

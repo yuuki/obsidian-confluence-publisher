@@ -7,7 +7,7 @@ const eventsAfterCompletion: ProgressEvent[] = [
 	{ type: 'page-created', title: 'Late' },
 	{ type: 'attachment-created', title: 'Late', filename: 'late.png' },
 	{ type: 'attachment-updated', title: 'Late', filename: 'late.png' },
-	{ type: 'page-updated', title: 'Late' },
+	{ type: 'page-updated', pageUrl: 'https://example.test/page', title: 'Late' },
 	{ type: 'failed', title: 'Late', phase: 'content-update', error: 'late failure' },
 	{ type: 'cancelled', succeeded: 0, failed: 1 },
 	{ type: 'complete', succeeded: 0, failed: 1 },
@@ -20,7 +20,7 @@ describe('progress state', () => {
 		const attached = reduceProgress(created, {
 			type: 'attachment-created', title: 'One', filename: 'image.png',
 		});
-		const updated = reduceProgress(attached, { type: 'page-updated', title: 'One' });
+		const updated = reduceProgress(attached, { type: 'page-updated', pageUrl: 'https://example.test/page', title: 'One' });
 
 		expect(updated.label).toBe('Publishing 1 / 2 pages...');
 		expect(updated.completedPages).toBe(1);
@@ -46,7 +46,20 @@ describe('progress state', () => {
 
 		expect(completed.done).toBe(true);
 		expect(completed.cancelled).toBe(true);
-		expect(completed.label).toBe('Publishing cancelled.');
+		expect(completed.label).toBe('Cancelled before any pages finished.');
+	});
+
+	it('retains actual progress on cancellation and early failure', () => {
+		const planned = reduceProgress(initialProgressState(), { type: 'planned', total: 3 });
+		const updated = reduceProgress(planned, {
+			type: 'page-updated', title: 'One', pageUrl: 'https://example.test/one',
+		});
+		const cancelled = reduceProgress(updated, { type: 'cancelled', succeeded: 1, failed: 0 });
+		expect(cancelled.completedPages).toBe(1);
+		expect(cancelled.label).toContain('1 published');
+		const failed = reduceProgress(planned, { type: 'complete', succeeded: 0, failed: 3 });
+		expect(failed.completedPages).toBe(0);
+		expect(failed.label).toContain('3 failed');
 	});
 
 	it.each(eventsAfterCompletion)('keeps completion terminal after $type', (event) => {

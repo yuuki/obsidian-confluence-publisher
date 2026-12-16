@@ -32,7 +32,7 @@ export type ProgressEvent =
 	| { type: 'planned'; total: number }
 	| { type: 'page-created'; title: string }
 	| { type: 'attachment-created' | 'attachment-updated'; title: string; filename: string }
-	| { type: 'page-updated'; title: string }
+	| { type: 'page-updated'; title: string; pageUrl: string }
 	| {
 		type: 'failed';
 		title: string | null;
@@ -310,7 +310,7 @@ export class Publisher {
 					};
 					await this.dependencies.notes.writePublication(item.file, record);
 					succeeded++;
-					yield { type: 'page-updated', title: item.planned.note.title };
+					yield { type: 'page-updated', title: item.planned.note.title, pageUrl: record.pageUrl };
 				} catch (error) {
 					if (isAbort(error)) throw error;
 					failed++;

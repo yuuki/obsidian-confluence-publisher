@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto';
-import { Notice, Plugin, TFile } from 'obsidian';
+import { Notice, Plugin } from 'obsidian';
 import {
 	ConfluencePublisherSettings,
 	ConfluenceDestination,
@@ -11,7 +11,8 @@ import { validateDestination, validatePublishFiles } from './domain/validation';
 import { FileSelectModal, type FileSelection } from './ui/file-select-modal';
 import { DestinationSelectModal } from './ui/destination-select-modal';
 import { ProgressModal } from './ui/progress-modal';
-import { Publisher } from './publisher';
+import { PublishReviewModal, type PublishReview } from './ui/publish-review-modal';
+import { Publisher, type PublishOptions } from './publisher';
 import { ObsidianNoteRepository, type NoteFileRef } from './obsidian/note-repository';
 import {
 	createConfluenceConnection,
@@ -30,9 +31,10 @@ export default class ConfluencePublisherPlugin extends Plugin {
 			id: 'publish-selected',
 			name: 'Publish selected notes to Confluence',
 			callback: () => {
-				new FileSelectModal(this.app, (selection) =>
-					this.selectDestinationAndPublish(selection),
-				).open();
+				const picker = new FileSelectModal(this.app, (selection) =>
+					this.selectDestinationAndPublish(selection, picker),
+				);
+				picker.open();
 			},
 		});
 
@@ -65,13 +67,16 @@ export default class ConfluencePublisherPlugin extends Plugin {
 		);
 	}
 
-	private selectDestinationAndPublish(selection: FileSelection): void {
+	private selectDestinationAndPublish(selection: FileSelection, picker?: FileSelectModal): void {
 		const { files } = selection;
 		if (files.length === 0) {
 			new Notice('No files selected.');
 			return;
 		}
-		this.selectDestination((destination) => this.runPublish(files, destination, selection));
+		this.selectDestination((destination) => this.reviewPublish(files, destination, {
+			mainPath: selection.mainFile?.path,
+			outgoingChildPaths: selection.outgoingChildPaths,
+		}, picker));
 	}
 
 	private selectDestination(onChoose: (destination: ConfluenceDestination) => void): void {
@@ -101,17 +106,18 @@ export default class ConfluencePublisherPlugin extends Plugin {
 				new Notice('No notes are published to this destination.');
 				return;
 			}
-			await this.runPublish(files, destination);
+			this.reviewPublish(files, destination);
 		} catch (error) {
 			new Notice(`Unable to scan published notes: ${error instanceof Error ? error.message : String(error)}`);
 		}
 	}
 
-	private async runPublish(
+	private reviewPublish(
 		files: NoteFileRef[],
 		destination: ConfluenceDestination,
-		selection?: FileSelection,
-	): Promise<void> {
+		options: PublishOptions = {},
+		picker?: FileSelectModal,
+	): void {
 		if (this.activePublish !== null) {
 			new Notice('A Confluence publish is already running.');
 			return;
@@ -134,6 +140,28 @@ export default class ConfluencePublisherPlugin extends Plugin {
 			return;
 		}
 
+		// Publish the exact paths and destination shown, even if the active note changes.
+		const review: PublishReview = {
+			site: connection.siteUrl,
+			destination: { ...destination },
+			files: files.map(({ path, extension, basename }) => ({ path, extension, basename })),
+			options,
+			canGoBack: !!picker,
+		};
+		new PublishReviewModal(this.app, review, () => {
+			picker?.close();
+			void this.runPublish(review, connection);
+		}).open();
+	}
+
+	private async runPublish(
+		{ files, destination, options }: PublishReview,
+		connection: ConfluenceConnection,
+	): Promise<void> {
+		if (this.activePublish !== null) {
+			new Notice('A Confluence publish is already running.');
+			return;
+		}
 		const controller = new AbortController();
 		this.activePublish = controller;
 		const progressModal = new ProgressModal(this.app, () => controller.abort());
@@ -141,10 +169,7 @@ export default class ConfluencePublisherPlugin extends Plugin {
 
 		try {
 			const publisher = this.createPublisher(connection);
-			for await (const event of publisher.publish(files, destination, controller.signal, {
-				mainPath: selection?.mainFile?.path,
-				outgoingChildPaths: selection?.outgoingChildPaths,
-			})) {
+			for await (const event of publisher.publish(files, destination, controller.signal, options)) {
 				progressModal.handleEvent(event);
 			}
 		} catch (error) {

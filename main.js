@@ -35,7 +35,7 @@ __export(main_exports, {
 });
 module.exports = __toCommonJS(main_exports);
 var import_crypto3 = require("crypto");
-var import_obsidian6 = require("obsidian");
+var import_obsidian7 = require("obsidian");
 
 // src/settings.ts
 var import_crypto = require("crypto");
@@ -596,6 +596,7 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
   display() {
     const { containerEl } = this;
     containerEl.empty();
+    this.cloudIdSetting = void 0;
     containerEl.createEl("h2", { text: "Confluence Publisher Settings" });
     this.addConnectionSection(containerEl);
     this.addDestinationsSection(containerEl);
@@ -621,6 +622,7 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
           /\/+$/,
           ""
         );
+        this.updateCloudIdHint();
         await this.plugin.saveData(this.plugin.settings);
       })
     );
@@ -628,13 +630,14 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
   addDestinationsSection(containerEl) {
     containerEl.createEl("h3", { text: "Destinations" });
     containerEl.createEl("p", {
-      text: "Configure one or more publish targets. You will choose a destination each time you publish.",
+      text: "Add a destination for each space and parent page. To change where notes are published, add a new destination so existing records stay linked.",
       cls: "setting-item-description"
     });
     this.destinationsContainerEl = containerEl.createDiv();
     this.renderDestinations();
     new import_obsidian.Setting(containerEl).addButton(
       (btn) => btn.setButtonText("Add destination").setCta().onClick(async () => {
+        var _a, _b, _c;
         this.plugin.settings.destinations.push({
           id: (0, import_crypto.randomUUID)(),
           label: "",
@@ -643,6 +646,7 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
         });
         await this.plugin.saveData(this.plugin.settings);
         this.renderDestinations();
+        (_c = (_b = (_a = this.destinationsContainerEl) == null ? void 0 : _a.lastElementChild) == null ? void 0 : _b.querySelector("input")) == null ? void 0 : _c.focus();
       })
     );
   }
@@ -650,8 +654,7 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
     if (!this.destinationsContainerEl) return;
     this.destinationsContainerEl.empty();
     const dests = this.plugin.settings.destinations;
-    for (let i = 0; i < dests.length; i++) {
-      const dest = dests[i];
+    for (const dest of dests) {
       const row = this.destinationsContainerEl.createDiv({
         cls: "confluence-destination-row"
       });
@@ -660,15 +663,14 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
       row.style.padding = "8px 12px";
       row.style.marginBottom = "8px";
       const validationEl = row.createDiv({ cls: "setting-item-description" });
+      validationEl.setAttribute("role", "status");
       const updateValidation = () => {
-        const errors = validateDestination(dest).filter(
-          (error) => error === "Space key is required." || error === "Parent page ID is required."
-        );
+        const errors = validateDestination(dest);
         validationEl.textContent = errors.join(" ");
         validationEl.style.color = errors.length > 0 ? "var(--text-error)" : "";
       };
       updateValidation();
-      new import_obsidian.Setting(row).setName("Label").addText(
+      new import_obsidian.Setting(row).setName("Label (optional)").addText(
         (text) => text.setPlaceholder("e.g. Research Space").setValue(dest.label).onChange(async (value) => {
           dest.label = value.trim();
           await this.plugin.saveData(this.plugin.settings);
@@ -681,7 +683,7 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
           await this.plugin.saveData(this.plugin.settings);
         })
       );
-      new import_obsidian.Setting(row).setName("Parent page ID").addText(
+      new import_obsidian.Setting(row).setName("Parent page ID").setDesc(this.plugin.settings.deployment === "cloud" ? "In /spaces/TEAM/pages/12345/\u2026, the space key is TEAM and the parent ID is 12345." : "Open the parent page and look for the number after pageId= in its URL.").addText(
         (text) => text.setPlaceholder("12345").setValue(dest.parentPageId).onChange(async (value) => {
           dest.parentPageId = value.trim();
           updateValidation();
@@ -689,10 +691,19 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
         })
       );
       new import_obsidian.Setting(row).addButton(
-        (btn) => btn.setButtonText("Delete").setWarning().onClick(async () => {
-          this.plugin.settings.destinations.splice(i, 1);
-          await this.plugin.saveData(this.plugin.settings);
-          this.renderDestinations();
+        (btn) => btn.setButtonText("Remove destination").onClick(() => {
+          new RemoveDestinationModal(this.app, dest, async () => {
+            const index = dests.indexOf(dest);
+            if (index < 0) return;
+            dests.splice(index, 1);
+            try {
+              await this.plugin.saveData(this.plugin.settings);
+            } catch (e) {
+              dests.splice(index, 0, dest);
+              new import_obsidian.Notice("Could not save settings. The destination was kept.");
+            }
+            this.renderDestinations();
+          }).open();
         })
       );
     }
@@ -748,6 +759,7 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
     }
   }
   renderCloudAuthFields(containerEl) {
+    this.cloudIdSetting = void 0;
     containerEl.empty();
     new import_obsidian.Setting(containerEl).setName("API token type").setDesc("Scoped tokens are sent through the Atlassian API gateway (api.atlassian.com) and need the Cloud ID.").addDropdown(
       (dropdown) => dropdown.addOption("classic", "API token (classic)").addOption("scoped", "API token with scopes").setValue(this.plugin.settings.cloudTokenType).onChange(async (value) => {
@@ -772,20 +784,24 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
     });
     if (this.plugin.settings.cloudTokenType === "scoped") this.renderCloudIdField(containerEl);
   }
+  updateCloudIdHint() {
+    var _a;
+    const settings = this.plugin.settings;
+    const mismatch = settings.cloudId !== "" && settings.cloudIdSite !== cloudSiteOrigin(settings);
+    (_a = this.cloudIdSetting) == null ? void 0 : _a.setDesc(mismatch ? `This Cloud ID was set for ${settings.cloudIdSite || "another site"}. Press Detect or re-enter it for the URL above.` : "Identifies your site on the API gateway. Detect reads it from the site URL above.");
+  }
   renderCloudIdField(containerEl) {
     const settings = this.plugin.settings;
-    const boundToOtherSite = settings.cloudId !== "" && settings.cloudIdSite !== cloudSiteOrigin(settings);
-    new import_obsidian.Setting(containerEl).setName("Cloud ID").setDesc(
-      boundToOtherSite ? `This Cloud ID was set for ${settings.cloudIdSite || "another site"}. Press Detect or re-enter it for the URL above.` : 'Identifies your site on the API gateway. "Detect" reads it from the site URL above.'
-    ).addText((text) => {
+    this.cloudIdSetting = new import_obsidian.Setting(containerEl).setName("Cloud ID").addText((text) => {
       text.setPlaceholder("xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx").setValue(settings.cloudId).onChange(async (value) => {
         settings.cloudId = value.trim();
         settings.cloudIdSite = settings.cloudId === "" ? "" : cloudSiteOrigin(settings);
+        this.updateCloudIdHint();
         await this.plugin.saveData(settings);
       });
     }).addButton(
       (button) => button.setButtonText("Detect").onClick(async () => {
-        button.setDisabled(true);
+        button.setDisabled(true).setButtonText("Detecting\u2026");
         try {
           const site = siteBaseUrl(settings);
           const origin = new URL(site).origin;
@@ -803,10 +819,11 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
         } catch (error) {
           new import_obsidian.Notice(`Unable to detect the Cloud ID: ${error instanceof Error ? error.message : String(error)}`);
         } finally {
-          button.setDisabled(false);
+          button.setDisabled(false).setButtonText("Detect");
         }
       })
     );
+    this.updateCloudIdHint();
   }
   addPublishingSection(containerEl) {
     containerEl.createEl("h3", { text: "Publishing" });
@@ -828,404 +845,276 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
     );
   }
 };
+var RemoveDestinationModal = class extends import_obsidian.Modal {
+  constructor(app, destination, onConfirm) {
+    super(app);
+    this.destination = destination;
+    this.onConfirm = onConfirm;
+  }
+  onOpen() {
+    this.titleEl.textContent = "Remove destination?";
+    const { label, spaceKey, parentPageId } = this.destination;
+    this.contentEl.style.overflowWrap = "anywhere";
+    this.contentEl.createEl("strong", { text: label || spaceKey || "Unnamed destination" });
+    this.contentEl.createDiv({
+      text: `Space: ${spaceKey || "Not set"} \xB7 Parent page ID: ${parentPageId || "Not set"}`,
+      cls: "setting-item-description"
+    });
+    this.contentEl.createEl("p", {
+      text: "Confluence pages and note metadata will be kept. Adding this destination again creates a new ID, so existing publications will no longer be linked to it."
+    });
+    const buttons = this.contentEl.createDiv({ cls: "modal-button-container" });
+    const cancel = buttons.createEl("button", { text: "Cancel" });
+    cancel.addEventListener("click", () => this.close());
+    const remove = buttons.createEl("button", { text: "Remove destination", cls: "mod-warning" });
+    remove.addEventListener("click", () => {
+      this.close();
+      void this.onConfirm();
+    }, { once: true });
+    cancel.focus();
+  }
+};
 
 // src/ui/file-select-modal.ts
 var import_obsidian2 = require("obsidian");
+
+// src/ui/note-selection.ts
+function groupNotes(current, outgoing, backlinks) {
+  const seen = /* @__PURE__ */ new Set();
+  function unique(files) {
+    return files.filter((file) => {
+      if (file.extension.toLowerCase() !== "md" || seen.has(file.path)) return false;
+      seen.add(file.path);
+      return true;
+    });
+  }
+  return {
+    current: unique(current ? [current] : []),
+    outgoing: unique(outgoing),
+    backlinks: unique(backlinks)
+  };
+}
+function selectedChildren(current, outgoing, selected) {
+  if (!current || !selected.has(current)) return /* @__PURE__ */ new Set();
+  return new Set(outgoing.filter((file) => selected.has(file)).map((file) => file.path));
+}
+function noteCount(count) {
+  return `${count} note${count === 1 ? "" : "s"}`;
+}
+
+// src/ui/file-select-modal.ts
 var STYLES = `
-.confluence-file-select {
-  padding: 0;
+.confluence-file-select .confluence-search-input {
+	width: 100%;
+	margin-bottom: 12px;
 }
-
-.confluence-file-select h2 {
-  margin: 0 0 12px 0;
-  font-size: 1.2em;
-  font-weight: 600;
-}
-
-.confluence-search-input {
-  width: 100%;
-  padding: 8px 12px;
-  margin-bottom: 12px;
-  border: 1px solid var(--background-modifier-border);
-  border-radius: 6px;
-  background: var(--background-primary);
-  color: var(--text-normal);
-  font-size: 0.95em;
-  outline: none;
-  box-sizing: border-box;
-}
-
-.confluence-search-input:focus {
-  border-color: var(--interactive-accent);
-  box-shadow: 0 0 0 2px rgba(var(--interactive-accent-rgb), 0.2);
-}
-
 .confluence-file-list {
-  max-height: 400px;
-  overflow-y: auto;
-  margin-bottom: 12px;
-  border: 1px solid var(--background-modifier-border);
-  border-radius: 6px;
+	max-height: min(400px, 43vh);
+	overflow-y: auto;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 6px;
 }
-
-.confluence-section {
-  border-bottom: 1px solid var(--background-modifier-border);
+.confluence-section-header, .confluence-file-item, .confluence-child-pages-option {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 7px 12px;
+	font-size: var(--font-ui-small);
 }
-
-.confluence-section:last-child {
-  border-bottom: none;
-}
-
 .confluence-section-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  background: var(--background-secondary);
-  cursor: pointer;
-  user-select: none;
-  font-weight: 600;
-  font-size: 0.85em;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+	padding-block: 2px;
+	background: var(--background-secondary);
 }
-
-.confluence-section-header:hover {
-  background: var(--background-secondary-alt);
+.confluence-section-header button {
+	flex: 1;
+	display: flex;
+	justify-content: space-between;
+	padding: 0;
+	font-weight: 600;
+	background: transparent;
+	box-shadow: none;
 }
-
-.confluence-section-header input[type="checkbox"] {
-  margin: 0;
-  cursor: pointer;
-  flex-shrink: 0;
+.confluence-section-header button:hover, .confluence-file-item:hover {
+	background: var(--background-modifier-hover);
 }
-
-.confluence-section-label {
-  flex: 1;
+.confluence-file-select input[type="checkbox"] {
+	margin: 0;
+	flex-shrink: 0;
 }
-
-.confluence-section-count {
-  font-weight: 400;
-  color: var(--text-faint);
-  font-size: 0.9em;
+.confluence-file-select :focus-visible {
+	outline: 2px solid var(--interactive-accent);
+	outline-offset: 1px;
 }
-
-.confluence-section-toggle {
-  font-size: 0.8em;
-  color: var(--text-faint);
-  transition: transform 120ms ease;
-}
-
-.confluence-section-toggle.is-collapsed {
-  transform: rotate(-90deg);
-}
-
-.confluence-section-items {
-  padding: 0;
-}
-
-.confluence-section-items.is-collapsed {
-  display: none;
-}
-
 .confluence-file-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 12px 6px 20px;
-  cursor: pointer;
-  font-size: 0.9em;
-  color: var(--text-normal);
+	cursor: pointer;
+	padding-left: 20px;
 }
-
-.confluence-file-item:hover {
-  background: var(--background-secondary);
+.confluence-file-name, .confluence-file-path {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
-
-.confluence-file-item input[type="checkbox"] {
-  margin: 0;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.confluence-file-name {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.confluence-file-path {
-  color: var(--text-faint);
-  font-size: 0.85em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 200px;
-}
-
-.confluence-publish-btn {
-  width: 100%;
-  padding: 10px 16px;
-  font-size: 0.95em;
-  font-weight: 600;
-  border-radius: 6px;
-  cursor: pointer;
-}
-
-.confluence-publish-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
+.confluence-file-name { flex: 1; }
+.confluence-file-path { max-width: 45%; }
+.confluence-file-path, .confluence-section-count, .confluence-selection-status,
 .confluence-empty-state {
-  padding: 24px;
-  text-align: center;
-  color: var(--text-faint);
-  font-size: 0.9em;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
 }
-
-.confluence-child-pages-option {
-  margin: 0 0 12px;
+.confluence-empty-state { padding: 20px; text-align: center; }
+.confluence-child-pages-option { padding: 12px 0 0; }
+.confluence-child-pages-option:has(:disabled) { color: var(--text-muted); }
+.confluence-selection-footer {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-top: 16px;
 }
+.confluence-selection-status { flex: 1 1 auto; }
+.confluence-file-select [hidden] { display: none; }
 `;
 var FileSelectModal = class extends import_obsidian2.Modal {
   constructor(app, onSubmit) {
     super(app);
-    this.selectedFiles = /* @__PURE__ */ new Set();
-    this.collapsedSections = /* @__PURE__ */ new Set();
     this.onSubmit = onSubmit;
   }
   onOpen() {
+    var _a;
     const { contentEl } = this;
-    contentEl.empty();
+    this.titleEl.textContent = "Select notes to publish";
     contentEl.addClass("confluence-file-select");
-    this.styleEl = document.createElement("style");
-    this.styleEl.textContent = STYLES;
-    document.head.appendChild(this.styleEl);
-    contentEl.createEl("h2", { text: "Select notes to publish" });
-    this.searchInput = contentEl.createEl("input", {
-      type: "text",
-      placeholder: "Search notes...",
-      cls: "confluence-search-input"
+    contentEl.createEl("style", { text: STYLES });
+    const { current, outgoing, backlinks } = this.getNotes();
+    const mainFile = (_a = current[0]) != null ? _a : null;
+    const selected = new Set(current);
+    const search = contentEl.createEl("input", {
+      type: "search",
+      cls: "confluence-search-input",
+      placeholder: "Filter current and linked notes by name or path"
     });
-    this.searchInput.setAttribute("aria-label", "Filter notes by name");
-    this.searchInput.addEventListener("input", () => this.renderList());
-    this.listContainer = contentEl.createDiv({ cls: "confluence-file-list" });
-    this.listContainer.setAttribute("role", "list");
-    this.submitBtn = contentEl.createEl("button", {
-      text: "Publish (0 files)",
-      cls: "confluence-publish-btn mod-cta"
-    });
-    this.submitBtn.addEventListener("click", () => {
-      const files = Array.from(this.selectedFiles).filter(isMarkdownFile);
-      if (files.length === 0) return;
-      this.close();
-      const mainFile = this.app.workspace.getActiveFile();
-      const outgoing = this.getRelatedFiles(mainFile).outgoing;
-      this.onSubmit({
-        files,
-        mainFile: mainFile instanceof import_obsidian2.TFile ? mainFile : null,
-        outgoingChildPaths: this.childPagesOption.checked ? new Set(outgoing.filter((file) => this.selectedFiles.has(file)).map((file) => file.path)) : /* @__PURE__ */ new Set()
-      });
-    });
-    const activeFile = this.app.workspace.getActiveFile();
-    if (activeFile && isMarkdownFile(activeFile)) {
-      this.selectedFiles.add(activeFile);
-    }
+    search.setAttribute("aria-label", search.placeholder);
+    const list2 = contentEl.createDiv({ cls: "confluence-file-list" });
+    const sections = [
+      this.renderSection(list2, "Current note", current, selected, refresh),
+      this.renderSection(list2, "Outgoing links", outgoing, selected, refresh),
+      this.renderSection(list2, "Backlinks", backlinks, selected, refresh)
+    ];
+    const empty = list2.createDiv({ cls: "confluence-empty-state" });
     const option = contentEl.createEl("label", { cls: "confluence-child-pages-option" });
-    this.childPagesOption = option.createEl("input", { type: "checkbox" });
-    option.appendText(" Publish selected outgoing links as child pages of the current note");
-    this.renderList();
-    this.searchInput.focus();
-  }
-  /**
-   * Resolve outgoing links and backlinks for a given file using the
-   * metadataCache.resolvedLinks map.
-   */
-  getRelatedFiles(file) {
-    if (!file) return { outgoing: [], backlinks: [] };
-    const resolved = this.app.metadataCache.resolvedLinks[file.path] || {};
-    const outgoing = Object.keys(resolved).map((path) => this.app.vault.getAbstractFileByPath(path)).filter((f) => f instanceof import_obsidian2.TFile && f.extension === "md");
-    const backlinks = [];
-    const allLinks = this.app.metadataCache.resolvedLinks;
-    for (const [sourcePath, links] of Object.entries(allLinks)) {
-      if (file.path in links) {
-        const src = this.app.vault.getAbstractFileByPath(sourcePath);
-        if (src instanceof import_obsidian2.TFile && src.extension === "md") {
-          backlinks.push(src);
-        }
-      }
+    option.hidden = !mainFile || !outgoing.length;
+    const childPages = option.createEl("input", { type: "checkbox" });
+    option.appendText("Publish selected outgoing links as child pages of the current note");
+    option.title = "Select the current note and at least one outgoing link to use this option.";
+    const footer = contentEl.createDiv({ cls: "confluence-selection-footer" });
+    const summary = footer.createSpan({ cls: "confluence-selection-status" });
+    summary.setAttribute("role", "status");
+    const clear = footer.createEl("button", { text: "Clear filter" });
+    const submit = footer.createEl("button", { cls: "mod-cta", text: "Review" });
+    function refresh() {
+      const query = search.value.trim().toLowerCase();
+      const counts = sections.map((update) => update(query));
+      empty.hidden = counts.some((count) => count.matched > 0);
+      empty.textContent = query ? "No matching notes. Clear the filter to see all linked notes." : "Open a Markdown note to select it and its linked notes.";
+      const hidden = selected.size - counts.reduce((n, count) => n + count.visibleSelected, 0);
+      summary.textContent = `${noteCount(selected.size)} selected` + (hidden ? ` \xB7 ${hidden} hidden` : "");
+      clear.hidden = !query;
+      submit.disabled = selected.size === 0;
+      childPages.disabled = selectedChildren(mainFile, outgoing, selected).size === 0;
+      if (childPages.disabled) childPages.checked = false;
     }
-    return { outgoing, backlinks };
-  }
-  /**
-   * Build sections and render the full file list, respecting the current
-   * search query.
-   */
-  renderList() {
-    this.listContainer.empty();
-    const query = this.searchInput.value.trim().toLowerCase();
-    const activeFile = this.app.workspace.getActiveFile();
-    const { outgoing, backlinks } = this.getRelatedFiles(activeFile);
-    const shown = /* @__PURE__ */ new Set();
-    const sections = [];
-    if (activeFile && activeFile.extension === "md") {
-      sections.push({
-        label: "Current Note",
-        files: [activeFile],
-        collapsedByDefault: false
+    search.addEventListener("input", refresh);
+    clear.addEventListener("click", () => {
+      search.value = "";
+      refresh();
+      search.focus();
+    });
+    submit.addEventListener("click", () => {
+      if (!selected.size) return;
+      this.onSubmit({
+        files: Array.from(selected),
+        mainFile,
+        outgoingChildPaths: childPages.checked ? selectedChildren(mainFile, outgoing, selected) : /* @__PURE__ */ new Set()
       });
-      shown.add(activeFile.path);
-    }
-    const dedupedOutgoing = outgoing.filter((f) => {
-      if (shown.has(f.path)) return false;
-      shown.add(f.path);
-      return true;
     });
-    if (dedupedOutgoing.length > 0) {
-      sections.push({
-        label: "Outgoing Links",
-        files: dedupedOutgoing,
-        collapsedByDefault: false
+    refresh();
+    search.focus();
+  }
+  // Snapshot the graph once so search, selection and child placement use the same links.
+  getNotes() {
+    var _a;
+    const active = this.app.workspace.getActiveFile();
+    const links = this.app.metadataCache.resolvedLinks;
+    const resolve = (paths) => paths.map((path) => this.app.vault.getAbstractFileByPath(path)).filter((file) => file instanceof import_obsidian2.TFile);
+    return groupNotes(
+      active,
+      active ? resolve(Object.keys((_a = links[active.path]) != null ? _a : {})) : [],
+      active ? resolve(Object.keys(links).filter((path) => active.path in links[path])) : []
+    );
+  }
+  renderSection(list2, label, files, selected, refresh) {
+    const section = list2.createDiv();
+    const header = section.createDiv({ cls: "confluence-section-header" });
+    const bulk = header.createEl("input", { type: "checkbox" });
+    bulk.setAttribute("aria-label", `Select all matching notes in ${label}`);
+    const toggle = header.createEl("button", { text: label });
+    const count = toggle.createSpan({ cls: "confluence-section-count" });
+    const items = section.createDiv();
+    let collapsed = false;
+    const rows = files.map((file) => {
+      const row = items.createEl("label", { cls: "confluence-file-item", title: file.path });
+      const checkbox = row.createEl("input", { type: "checkbox" });
+      checkbox.setAttribute("aria-label", `Select ${file.path}`);
+      checkbox.addEventListener("change", () => {
+        if (checkbox.checked) selected.add(file);
+        else selected.delete(file);
+        refresh();
       });
-    }
-    const dedupedBacklinks = backlinks.filter((f) => {
-      if (shown.has(f.path)) return false;
-      shown.add(f.path);
-      return true;
-    });
-    if (dedupedBacklinks.length > 0) {
-      sections.push({
-        label: "Backlinks",
-        files: dedupedBacklinks,
-        collapsedByDefault: false
-      });
-    }
-    let totalVisible = 0;
-    for (const section of sections) {
-      const filtered = query ? section.files.filter(
-        (f) => f.basename.toLowerCase().includes(query) || f.path.toLowerCase().includes(query)
-      ) : section.files;
-      if (filtered.length === 0) continue;
-      totalVisible += filtered.length;
-      this.renderSection(this.listContainer, section.label, filtered, section.collapsedByDefault);
-    }
-    if (totalVisible === 0) {
-      this.listContainer.createDiv({
-        cls: "confluence-empty-state",
-        text: query ? "No notes match your search." : "No markdown notes found in vault."
-      });
-    }
-    this.updateSubmitButton();
-    this.updateChildPagesOption(activeFile, outgoing);
-  }
-  /**
-   * Render a single collapsible section with a header checkbox for bulk
-   * selection and individual file rows.
-   */
-  renderSection(container, label, files, _collapsedByDefault) {
-    const sectionEl = container.createDiv({ cls: "confluence-section" });
-    const isCollapsed = this.collapsedSections.has(label);
-    const header = sectionEl.createDiv({ cls: "confluence-section-header" });
-    const headerCheckbox = header.createEl("input", { type: "checkbox" });
-    headerCheckbox.setAttribute("aria-label", `Select all in ${label}`);
-    const allSelected = files.length > 0 && files.every((f) => this.selectedFiles.has(f));
-    const someSelected = files.some((f) => this.selectedFiles.has(f));
-    headerCheckbox.checked = allSelected;
-    headerCheckbox.indeterminate = someSelected && !allSelected;
-    headerCheckbox.addEventListener("click", (e) => {
-      e.stopPropagation();
-    });
-    headerCheckbox.addEventListener("change", () => {
-      if (headerCheckbox.checked) {
-        files.forEach((f) => this.selectedFiles.add(f));
-      } else {
-        files.forEach((f) => this.selectedFiles.delete(f));
+      row.createSpan({ cls: "confluence-file-name", text: file.basename });
+      if (file.parent && file.parent.path !== "/") {
+        row.createSpan({ cls: "confluence-file-path", text: file.parent.path });
       }
-      this.renderList();
+      return { row, checkbox, file, path: file.path.toLowerCase() };
     });
-    header.createSpan({ cls: "confluence-section-label", text: label });
-    header.createSpan({
-      cls: "confluence-section-count",
-      text: `(${files.length})`
+    toggle.addEventListener("click", () => {
+      collapsed = !collapsed;
+      refresh();
     });
-    header.createSpan({
-      cls: `confluence-section-toggle ${isCollapsed ? "is-collapsed" : ""}`,
-      text: "\u25BC"
-    });
-    header.addEventListener("click", (e) => {
-      if (e.target.tagName === "INPUT") return;
-      if (this.collapsedSections.has(label)) {
-        this.collapsedSections.delete(label);
-      } else {
-        this.collapsedSections.add(label);
+    bulk.addEventListener("change", () => {
+      for (const { row, file } of rows) {
+        if (row.hidden) continue;
+        if (bulk.checked) selected.add(file);
+        else selected.delete(file);
       }
-      this.renderList();
+      refresh();
     });
-    const itemsEl = sectionEl.createDiv({
-      cls: `confluence-section-items ${isCollapsed ? "is-collapsed" : ""}`
-    });
-    for (const file of files) {
-      this.renderFileItem(itemsEl, file);
-    }
-  }
-  /**
-   * Render a single file row with a checkbox, file name, and path.
-   */
-  renderFileItem(container, file) {
-    if (!isMarkdownFile(file)) return;
-    const row = container.createDiv({ cls: "confluence-file-item" });
-    row.setAttribute("role", "listitem");
-    const checkbox = row.createEl("input", { type: "checkbox" });
-    checkbox.checked = this.selectedFiles.has(file);
-    checkbox.setAttribute("aria-label", `Select ${file.basename}`);
-    checkbox.addEventListener("click", (e) => {
-      e.stopPropagation();
-    });
-    checkbox.addEventListener("change", () => {
-      if (checkbox.checked) {
-        this.selectedFiles.add(file);
-      } else {
-        this.selectedFiles.delete(file);
+    let lastQuery = "";
+    return (query) => {
+      const filterChanged = query !== lastQuery;
+      if (filterChanged) collapsed = false;
+      lastQuery = query;
+      let matched = 0;
+      let checked = 0;
+      for (const { row, checkbox, file, path } of rows) {
+        if (filterChanged) row.hidden = !path.includes(query);
+        if (row.hidden) continue;
+        matched++;
+        checkbox.checked = selected.has(file);
+        if (checkbox.checked) checked++;
       }
-      this.renderList();
-    });
-    row.createSpan({ cls: "confluence-file-name", text: file.basename });
-    const parentPath = file.parent ? file.parent.path : "";
-    if (parentPath) {
-      row.createSpan({ cls: "confluence-file-path", text: parentPath });
-    }
-    row.addEventListener("click", (e) => {
-      if (e.target.tagName === "INPUT") return;
-      checkbox.checked = !checkbox.checked;
-      checkbox.dispatchEvent(new Event("change"));
-    });
-  }
-  /**
-   * Update the submit button label to reflect the current selection count.
-   */
-  updateSubmitButton() {
-    const count = this.selectedFiles.size;
-    this.submitBtn.textContent = `Publish (${count} file${count !== 1 ? "s" : ""})`;
-    this.submitBtn.disabled = count === 0;
-  }
-  updateChildPagesOption(activeFile, outgoing) {
-    const eligible = activeFile instanceof import_obsidian2.TFile && this.selectedFiles.has(activeFile) && outgoing.some((file) => this.selectedFiles.has(file));
-    this.childPagesOption.disabled = !eligible;
-    if (!eligible) this.childPagesOption.checked = false;
+      section.hidden = !matched;
+      items.hidden = collapsed;
+      toggle.setAttribute("aria-expanded", String(!collapsed));
+      count.textContent = `${checked} / ${matched}  ${collapsed ? "\u25B8" : "\u25BE"}`;
+      bulk.checked = checked === matched && matched > 0;
+      bulk.indeterminate = checked > 0 && checked < matched;
+      return { matched, visibleSelected: collapsed ? 0 : checked };
+    };
   }
   onClose() {
     this.contentEl.empty();
-    if (this.styleEl) {
-      this.styleEl.remove();
-    }
   }
 };
-function isMarkdownFile(file) {
-  return file.extension.toLowerCase() === "md";
-}
 
 // src/ui/destination-select-modal.ts
 var import_obsidian3 = require("obsidian");
@@ -1234,16 +1123,16 @@ var DestinationSelectModal = class extends import_obsidian3.SuggestModal {
     super(app);
     this.destinations = destinations;
     this.onChoose_ = onChoose;
-    this.setPlaceholder("Select a publish destination...");
+    this.setPlaceholder("Find by label, space key or parent page ID");
   }
   getSuggestions(query) {
-    const lower = query.toLowerCase();
+    const lower = query.trim().toLowerCase();
     const valid = this.destinations.filter(
       (destination) => validateDestination(destination).length === 0
     );
     if (!lower) return valid;
     return valid.filter(
-      (d) => d.label.toLowerCase().includes(lower) || d.spaceKey.toLowerCase().includes(lower)
+      (d) => d.label.toLowerCase().includes(lower) || d.spaceKey.toLowerCase().includes(lower) || d.parentPageId.toLowerCase().includes(lower)
     );
   }
   renderSuggestion(dest, el) {
@@ -1271,7 +1160,7 @@ function initialProgressState() {
     failed: 0,
     done: false,
     cancelled: false,
-    label: "Preparing..."
+    label: "Checking notes and destination\u2026"
   };
 }
 function createCancelHandler(onCancel) {
@@ -1303,16 +1192,15 @@ function reduceProgress(state, event) {
         failed: event.failed,
         done: true,
         cancelled: true,
-        label: "Publishing cancelled."
+        label: event.succeeded || event.failed ? `Cancelled \xB7 ${event.succeeded} published, ${event.failed} failed` : "Cancelled before any pages finished."
       };
     case "complete":
       return {
         ...state,
-        completedPages: state.totalPages,
         succeeded: event.succeeded,
         failed: event.failed,
         done: true,
-        label: `Done \u2014 ${event.succeeded} succeeded, ${event.failed} failed`
+        label: event.failed ? `${event.succeeded} published, ${event.failed} failed` : `${event.succeeded} page${event.succeeded === 1 ? "" : "s"} published`
       };
     case "page-created":
     case "attachment-created":
@@ -1337,80 +1225,123 @@ var ProgressModal = class extends import_obsidian4.Modal {
   }
   onOpen() {
     const { contentEl } = this;
-    contentEl.empty();
     contentEl.addClass("confluence-progress");
-    contentEl.createEl("h2", { text: "Publishing to Confluence" });
-    this.statusEl = contentEl.createDiv({ cls: "confluence-progress-status" });
-    this.statusEl.textContent = this.state.label;
-    this.progressBar = contentEl.createEl("progress", {
-      cls: "confluence-progress-bar"
-    });
-    this.progressBar.max = 100;
-    this.progressBar.value = 0;
+    this.titleEl.textContent = "Publishing to Confluence";
+    this.statusEl = contentEl.createDiv({ cls: "confluence-progress-status", text: this.state.label });
+    this.statusEl.setAttribute("role", "status");
+    this.progressBar = contentEl.createEl("progress", { cls: "confluence-progress-bar" });
+    this.progressBar.setAttribute("aria-label", "Pages processed");
     this.progressBar.style.width = "100%";
-    this.progressBar.style.height = "8px";
     this.logEl = contentEl.createDiv({ cls: "confluence-progress-log" });
-    this.logEl.style.maxHeight = "300px";
-    this.logEl.style.overflowY = "auto";
-    this.logEl.style.marginTop = "12px";
-    this.logEl.style.fontSize = "0.85em";
-    this.actionBtn = contentEl.createEl("button", {
-      text: "Cancel",
-      cls: "mod-cta"
-    });
-    this.actionBtn.style.marginTop = "12px";
+    this.logEl.style.cssText = "max-height:40vh;overflow-y:auto;overflow-wrap:anywhere;margin-top:12px;font-size:var(--font-ui-small);user-select:text";
+    const buttons = contentEl.createDiv({ cls: "modal-button-container" });
+    this.actionBtn = buttons.createEl("button", { text: "Cancel" });
     this.actionBtn.addEventListener("click", () => {
-      if (this.state.done) this.close();
-      else this.cancel();
+      if (this.state.done) {
+        this.close();
+        return;
+      }
+      this.actionBtn.disabled = true;
+      this.actionBtn.textContent = "Cancelling\u2026";
+      this.statusEl.textContent = "Waiting for the current operation to stop\u2026";
+      this.cancel();
     });
   }
   handleEvent(event) {
+    if (this.state.done) return;
+    const previous = this.state;
+    this.state = reduceProgress(previous, event);
     this.appendEvent(event);
-    this.state = reduceProgress(this.state, event);
-    this.statusEl.textContent = this.state.label;
-    this.progressBar.value = progressPercent(this.state);
-    if (this.state.done) this.actionBtn.textContent = "Close";
+    if (this.state === previous) return;
+    if (this.state.totalPages > 0) {
+      this.progressBar.max = this.state.totalPages;
+      this.progressBar.value = this.state.completedPages;
+    }
+    if (this.state.done) {
+      this.titleEl.textContent = "Confluence publish results";
+      this.progressBar.hidden = this.state.totalPages === 0;
+      this.actionBtn.disabled = false;
+      this.actionBtn.textContent = "Close";
+      this.actionBtn.addClass("mod-cta");
+      const error = this.logEl.querySelector(".confluence-log-error");
+      if (error) error.scrollIntoView({ block: "nearest" });
+    }
+    if (!this.actionBtn.disabled) this.statusEl.textContent = this.state.label;
   }
   appendEvent(event) {
-    var _a;
+    if (event.type === "planned" || event.type === "cancelled" || event.type === "complete") return;
+    const { logEl } = this;
+    const atBottom = logEl.scrollHeight - logEl.clientHeight - logEl.scrollTop < 2;
+    const line = logEl.createDiv({ cls: "confluence-log-line" });
+    line.style.padding = "4px 0";
     switch (event.type) {
       case "page-created":
-        this.appendLog("created", event.title);
+        line.textContent = `Placeholder created \xB7 ${event.title}`;
         break;
       case "attachment-created":
       case "attachment-updated":
-        this.appendLog("image", event.filename);
+        line.textContent = `Image uploaded \xB7 ${event.filename}`;
         break;
       case "page-updated":
-        this.appendLog("updated", event.title);
+        line.appendText("Published \xB7 ");
+        line.createEl("a", { text: event.title, href: event.pageUrl, cls: "external-link" });
         break;
       case "failed":
-        this.appendLog("error", `${(_a = event.title) != null ? _a : "Publish"}: ${event.error}`);
-        break;
-      case "planned":
-      case "cancelled":
-      case "complete":
+        line.addClass("confluence-log-error");
+        line.style.color = "var(--text-error)";
+        line.textContent = event.title ? `${event.title}: ${event.error}` : event.error;
         break;
     }
-  }
-  appendLog(kind, message) {
-    const line = this.logEl.createDiv({ cls: "confluence-log-line" });
-    const icon = { created: "\u2795", updated: "\u2705", image: "\u{1F5BC}", error: "\u274C" }[kind];
-    line.style.padding = "2px 0";
-    if (kind === "error") line.style.color = "var(--text-error, #e53e3e)";
-    line.textContent = `${icon} ${message}`;
-    this.logEl.scrollTop = this.logEl.scrollHeight;
+    if (atBottom) logEl.scrollTop = logEl.scrollHeight;
   }
   onClose() {
     if (!this.state.done) this.cancel();
     this.contentEl.empty();
   }
 };
-function progressPercent(state) {
-  if (state.done) return 100;
-  if (state.totalPages === 0) return 0;
-  return Math.round(state.completedPages / state.totalPages * 100);
-}
+
+// src/ui/publish-review-modal.ts
+var import_obsidian5 = require("obsidian");
+var PublishReviewModal = class extends import_obsidian5.Modal {
+  constructor(app, review, onConfirm) {
+    super(app);
+    this.review = review;
+    this.onConfirm = onConfirm;
+  }
+  onOpen() {
+    var _a;
+    const { contentEl } = this;
+    const { site, destination, files, options: options2, canGoBack } = this.review;
+    this.titleEl.textContent = "Review before publishing";
+    contentEl.style.overflowWrap = "anywhere";
+    contentEl.createEl("strong", { text: destination.label || destination.spaceKey });
+    contentEl.createDiv({ text: site, cls: "setting-item-description" });
+    contentEl.createDiv({
+      text: `Space: ${destination.spaceKey} \xB7 Parent page ID: ${destination.parentPageId}`
+    });
+    const list2 = contentEl.createDiv({ cls: "confluence-review-list" });
+    list2.style.cssText = "margin-top:16px;max-height:40vh;overflow-y:auto";
+    list2.setAttribute("role", "list");
+    list2.setAttribute("aria-label", "Notes to publish");
+    for (const file of files) {
+      const row = list2.createDiv({ text: file.path });
+      row.setAttribute("role", "listitem");
+      row.style.cssText = "padding:6px 0;border-top:1px solid var(--background-modifier-border)";
+      if ((_a = options2.outgoingChildPaths) == null ? void 0 : _a.has(file.path)) {
+        row.createDiv({ cls: "setting-item-description", text: `Child of ${options2.mainPath}` });
+      }
+    }
+    const buttons = contentEl.createDiv({ cls: "modal-button-container" });
+    const cancel = buttons.createEl("button", { text: canGoBack ? "Back" : "Cancel" });
+    cancel.addEventListener("click", () => this.close());
+    const publish = buttons.createEl("button", { cls: "mod-cta", text: `Publish ${noteCount(files.length)}` });
+    publish.addEventListener("click", () => {
+      this.close();
+      this.onConfirm();
+    }, { once: true });
+    cancel.focus();
+  }
+};
 
 // node_modules/marked/lib/marked.esm.js
 function _getDefaults() {
@@ -4227,7 +4158,7 @@ function isExpectedOwnership(ownership, destinationId, sourcePath) {
 }
 
 // src/obsidian/note-repository.ts
-var import_obsidian5 = require("obsidian");
+var import_obsidian6 = require("obsidian");
 var FRONTMATTER_START_RE = /^---\r?\n/;
 var FRONTMATTER_RE = /^---\r?\n([\s\S]*?)^---[ \t]*(?:\r?\n|$)/m;
 var InvalidFrontmatterError = class extends Error {
@@ -4245,7 +4176,7 @@ function parseNoteSource(path, basename, raw) {
   if (match === null) return { path, basename, raw, frontmatter: {}, body: raw };
   let parsed;
   try {
-    parsed = (0, import_obsidian5.parseYaml)(match[1]);
+    parsed = (0, import_obsidian6.parseYaml)(match[1]);
   } catch (error) {
     throw new InvalidFrontmatterError(path, error instanceof Error ? error.message : void 0);
   }
@@ -4568,7 +4499,7 @@ var Publisher = class {
           };
           await this.dependencies.notes.writePublication(item.file, record);
           succeeded++;
-          yield { type: "page-updated", title: item.planned.note.title };
+          yield { type: "page-updated", title: item.planned.note.title, pageUrl: record.pageUrl };
         } catch (error) {
           if (isAbort(error)) throw error;
           failed++;
@@ -5318,7 +5249,7 @@ function createConfluenceConnection(settings, createTransport = (options2) => ne
 }
 
 // src/main.ts
-var ConfluencePublisherPlugin = class extends import_obsidian6.Plugin {
+var ConfluencePublisherPlugin = class extends import_obsidian7.Plugin {
   constructor() {
     super(...arguments);
     this.settings = DEFAULT_SETTINGS;
@@ -5331,10 +5262,11 @@ var ConfluencePublisherPlugin = class extends import_obsidian6.Plugin {
       id: "publish-selected",
       name: "Publish selected notes to Confluence",
       callback: () => {
-        new FileSelectModal(
+        const picker = new FileSelectModal(
           this.app,
-          (selection) => this.selectDestinationAndPublish(selection)
-        ).open();
+          (selection) => this.selectDestinationAndPublish(selection, picker)
+        );
+        picker.open();
       }
     });
     this.addCommand({
@@ -5363,24 +5295,30 @@ var ConfluencePublisherPlugin = class extends import_obsidian6.Plugin {
       (settings) => this.saveData(settings)
     );
   }
-  selectDestinationAndPublish(selection) {
+  selectDestinationAndPublish(selection, picker) {
     const { files } = selection;
     if (files.length === 0) {
-      new import_obsidian6.Notice("No files selected.");
+      new import_obsidian7.Notice("No files selected.");
       return;
     }
-    this.selectDestination((destination) => this.runPublish(files, destination, selection));
+    this.selectDestination((destination) => {
+      var _a;
+      return this.reviewPublish(files, destination, {
+        mainPath: (_a = selection.mainFile) == null ? void 0 : _a.path,
+        outgoingChildPaths: selection.outgoingChildPaths
+      }, picker);
+    });
   }
   selectDestination(onChoose) {
     if (this.activePublish !== null) {
-      new import_obsidian6.Notice("A Confluence publish is already running.");
+      new import_obsidian7.Notice("A Confluence publish is already running.");
       return;
     }
     const destinations = this.settings.destinations.filter(
       (destination) => validateDestination(destination).length === 0
     );
     if (destinations.length === 0) {
-      new import_obsidian6.Notice("Please configure a complete Confluence destination in settings.");
+      new import_obsidian7.Notice("Please configure a complete Confluence destination in settings.");
       return;
     }
     if (destinations.length === 1) {
@@ -5394,18 +5332,17 @@ var ConfluencePublisherPlugin = class extends import_obsidian6.Plugin {
       const notes = new ObsidianNoteRepository(this.app);
       const files = await notes.listPublicationCandidates(destination.id);
       if (files.length === 0) {
-        new import_obsidian6.Notice("No notes are published to this destination.");
+        new import_obsidian7.Notice("No notes are published to this destination.");
         return;
       }
-      await this.runPublish(files, destination);
+      this.reviewPublish(files, destination);
     } catch (error) {
-      new import_obsidian6.Notice(`Unable to scan published notes: ${error instanceof Error ? error.message : String(error)}`);
+      new import_obsidian7.Notice(`Unable to scan published notes: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
-  async runPublish(files, destination, selection) {
-    var _a;
+  reviewPublish(files, destination, options2 = {}, picker) {
     if (this.activePublish !== null) {
-      new import_obsidian6.Notice("A Confluence publish is already running.");
+      new import_obsidian7.Notice("A Confluence publish is already running.");
       return;
     }
     const errors = [
@@ -5413,14 +5350,31 @@ var ConfluencePublisherPlugin = class extends import_obsidian6.Plugin {
       ...validatePublishFiles(files)
     ];
     if (errors.length > 0) {
-      new import_obsidian6.Notice(errors.join("\n"));
+      new import_obsidian7.Notice(errors.join("\n"));
       return;
     }
     let connection;
     try {
       connection = createConfluenceConnection(this.settings);
     } catch (error) {
-      new import_obsidian6.Notice(error instanceof Error ? error.message : String(error));
+      new import_obsidian7.Notice(error instanceof Error ? error.message : String(error));
+      return;
+    }
+    const review = {
+      site: connection.siteUrl,
+      destination: { ...destination },
+      files: files.map(({ path, extension, basename }) => ({ path, extension, basename })),
+      options: options2,
+      canGoBack: !!picker
+    };
+    new PublishReviewModal(this.app, review, () => {
+      picker == null ? void 0 : picker.close();
+      void this.runPublish(review, connection);
+    }).open();
+  }
+  async runPublish({ files, destination, options: options2 }, connection) {
+    if (this.activePublish !== null) {
+      new import_obsidian7.Notice("A Confluence publish is already running.");
       return;
     }
     const controller = new AbortController();
@@ -5429,15 +5383,12 @@ var ConfluencePublisherPlugin = class extends import_obsidian6.Plugin {
     progressModal.open();
     try {
       const publisher = this.createPublisher(connection);
-      for await (const event of publisher.publish(files, destination, controller.signal, {
-        mainPath: (_a = selection == null ? void 0 : selection.mainFile) == null ? void 0 : _a.path,
-        outgoingChildPaths: selection == null ? void 0 : selection.outgoingChildPaths
-      })) {
+      for await (const event of publisher.publish(files, destination, controller.signal, options2)) {
         progressModal.handleEvent(event);
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      new import_obsidian6.Notice(`Publishing failed: ${message}`);
+      new import_obsidian7.Notice(`Publishing failed: ${message}`);
       progressModal.handleEvent({
         type: "failed",
         title: null,
