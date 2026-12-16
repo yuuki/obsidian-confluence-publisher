@@ -851,7 +851,7 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
       })
     );
     new import_obsidian.Setting(containerEl).setName("Title source").setDesc(
-      'Determine the Confluence page title from frontmatter "title" field or the filename'
+      'Determine the Confluence page title from frontmatter "title" field or the filename. A title changed in Confluence is kept.'
     ).addDropdown(
       (dropdown) => dropdown.addOption("frontmatter", 'Frontmatter "title" field').addOption("filename", "Note filename").setValue(this.plugin.settings.titleSource).onChange(async (value) => {
         this.plugin.settings.titleSource = value;
@@ -892,6 +892,11 @@ var RemoveDestinationModal = class extends import_obsidian.Modal {
 
 // src/domain/publication.ts
 var PAGE_OWNERSHIP_PROPERTY = "obsidian-confluence-publisher";
+function publicationTitle(note, page) {
+  var _a;
+  const lastTitle = ((_a = note.publication) == null ? void 0 : _a.pageId) === page.id ? note.publication.pageTitle : void 0;
+  return page.title === lastTitle ? note.title : page.title;
+}
 function normalizeBaseUrl(value) {
   return value.trim().replace(/\/+$/, "");
 }
@@ -922,6 +927,7 @@ async function buildPublicationPlan(input) {
     if ("issue" in resolution) remoteIssues.push(resolution.issue);
     else pages.push(resolution.page);
   }
+  remoteIssues.push(...duplicateTitles(pages));
   return remoteIssues.length > 0 ? { ok: false, issues: remoteIssues } : { ok: true, snapshot, pages };
 }
 function validatePublicationPlanInput(baseUrl, destination, notes) {
@@ -938,12 +944,12 @@ function validateLocalInput(snapshot, notes) {
       message: "Please enter the destination space key and parent page ID."
     });
   }
-  issues.push(...collectDuplicates(notes, (note) => note.title.trim(), "duplicate-title", "Duplicate publication title"));
+  issues.push(...duplicateTitles(notes.filter((note) => savedPageId(note) === null).map((note) => ({ note, title: note.title }))));
   issues.push(...collectDuplicates(
     notes,
     (note) => {
-      var _a2, _b, _c, _d;
-      return (_d = (_c = (_a2 = note.publication) == null ? void 0 : _a2.pageId) != null ? _c : (_b = note.legacyPublication) == null ? void 0 : _b.pageId) != null ? _d : "";
+      var _a2;
+      return (_a2 = savedPageId(note)) != null ? _a2 : "";
     },
     "duplicate-page-id",
     "Duplicate Confluence page ID"
@@ -975,6 +981,22 @@ function validateLocalInput(snapshot, notes) {
     }
   }
   return issues;
+}
+function savedPageId(note) {
+  var _a, _b, _c, _d;
+  return (_d = (_c = (_a = note.publication) == null ? void 0 : _a.pageId) != null ? _c : (_b = note.legacyPublication) == null ? void 0 : _b.pageId) != null ? _d : null;
+}
+function duplicateTitles(pages) {
+  const titles = new Map(pages.map(({ note, title }) => [note, title.trim()]));
+  return collectDuplicates(
+    [...titles.keys()],
+    (note) => {
+      var _a;
+      return (_a = titles.get(note)) != null ? _a : "";
+    },
+    "duplicate-title",
+    "Duplicate publication title"
+  );
 }
 function collectDuplicates(notes, valueOf, code, description) {
   const groups = /* @__PURE__ */ new Map();
@@ -1011,11 +1033,10 @@ function isUrlWithinBase(pageUrl2, baseUrl) {
   }
 }
 async function resolveNote(snapshot, parentPageId, note, repository, signal) {
-  var _a, _b, _c, _d;
   const isLegacy = note.publication === null && note.legacyPublication !== null;
-  const savedPageId = (_d = (_c = (_a = note.publication) == null ? void 0 : _a.pageId) != null ? _c : (_b = note.legacyPublication) == null ? void 0 : _b.pageId) != null ? _d : null;
-  if (savedPageId !== null) {
-    const savedPage = await repository.getPage(savedPageId, signal);
+  const savedId = savedPageId(note);
+  if (savedId !== null) {
+    const savedPage = await repository.getPage(savedId, signal);
     signal.throwIfAborted();
     if (savedPage !== null) return resolveSavedPage(snapshot, parentPageId, note, savedPage, isLegacy);
   }
@@ -1026,6 +1047,7 @@ async function resolveNote(snapshot, parentPageId, note, repository, signal) {
     return {
       page: {
         note,
+        title: note.title,
         ...parentPageId === snapshot.parentPageId ? {} : { parentPageId },
         pageId: null,
         operation: "create",
@@ -1047,6 +1069,7 @@ async function resolveNote(snapshot, parentPageId, note, repository, signal) {
   return {
     page: {
       note,
+      title: publicationTitle(note, candidate),
       ...parentPageId === snapshot.parentPageId ? {} : { parentPageId },
       pageId: candidate.id,
       operation: "update",
@@ -1071,6 +1094,7 @@ function resolveSavedPage(snapshot, parentPageId, note, page, isLegacy) {
   return {
     page: {
       note,
+      title: publicationTitle(note, page),
       ...parentPageId === snapshot.parentPageId ? {} : { parentPageId },
       pageId: page.id,
       operation: "update",
@@ -1131,9 +1155,9 @@ async function planOverwrite(input) {
   if (input.expectedVersion !== void 0 && page.version !== input.expectedVersion) {
     throw new Error(`Page "${page.title}" was edited after you reviewed it. Review the page again.`);
   }
-  const savedPageId = (_c = (_a = note.publication) == null ? void 0 : _a.pageId) != null ? _c : (_b = note.legacyPublication) == null ? void 0 : _b.pageId;
-  if (savedPageId !== void 0 && savedPageId !== page.id && await repository.getPage(savedPageId, signal) !== null) {
-    throw new Error(`This note is already published to page ${savedPageId} at this destination. Overwriting another page would leave that page unmanaged.`);
+  const savedPageId2 = (_c = (_a = note.publication) == null ? void 0 : _a.pageId) != null ? _c : (_b = note.legacyPublication) == null ? void 0 : _b.pageId;
+  if (savedPageId2 !== void 0 && savedPageId2 !== page.id && await repository.getPage(savedPageId2, signal) !== null) {
+    throw new Error(`This note is already published to page ${savedPageId2} at this destination. Overwriting another page would leave that page unmanaged.`);
   }
   signal.throwIfAborted();
   const sameTitle = await repository.findPagesByTitle(snapshot.spaceKey, note.title, signal);
@@ -1143,6 +1167,7 @@ async function planOverwrite(input) {
   }
   const planned = {
     note,
+    title: note.title,
     ...page.parentPageId === snapshot.parentPageId ? {} : { parentPageId: page.parentPageId },
     pageId: page.id,
     operation: "update",
@@ -4304,7 +4329,8 @@ function readPublication(frontmatter, destinationId) {
     parentPageId: value["parent-page-id"],
     pageId: value["page-id"],
     pageUrl: value["page-url"],
-    ...destinationParentPageId === void 0 ? {} : { destinationParentPageId }
+    ...destinationParentPageId === void 0 ? {} : { destinationParentPageId },
+    ...typeof value["page-title"] === "string" ? { pageTitle: value["page-title"] } : {}
   };
 }
 function readLegacyPublication(frontmatter) {
@@ -4321,7 +4347,8 @@ function writePublication(frontmatter, record) {
     "parent-page-id": record.parentPageId,
     "page-id": record.pageId,
     "page-url": record.pageUrl,
-    ...record.destinationParentPageId === void 0 ? {} : { "destination-parent-page-id": record.destinationParentPageId }
+    ...record.destinationParentPageId === void 0 ? {} : { "destination-parent-page-id": record.destinationParentPageId },
+    ...record.pageTitle === void 0 ? {} : { "page-title": record.pageTitle }
   };
   const next = { ...frontmatter, [PUBLICATIONS_KEY]: current };
   delete next["confluence-page-id"];
@@ -4503,7 +4530,7 @@ var Publisher = class {
     };
   }
   async *publish(files, destination, signal, options2 = {}) {
-    var _a, _b, _c, _d, _e;
+    var _a, _b, _c, _d, _e, _f;
     let succeeded = 0;
     let failed = 0;
     let claim = null;
@@ -4703,7 +4730,7 @@ var Publisher = class {
           childrenPlanned = true;
         }
       }
-      for (const item of resolved) pageTitles.set(item.planned.note.path, item.planned.note.title);
+      for (const item of resolved) pageTitles.set(item.planned.note.path, item.planned.title);
       for (const item of resolved) {
         signal.throwIfAborted();
         try {
@@ -4742,9 +4769,11 @@ var Publisher = class {
           if (current === null) throw new Error(`Page ${item.pageId} disappeared.`);
           if (overwrite !== void 0) assertStillReviewed(current, overwrite, item.planned, plan.snapshot);
           signal.throwIfAborted();
+          const { note } = item.planned;
+          const title = overwrite !== void 0 ? note.title : publicationTitle(note, current);
           await this.dependencies.repository.updatePage(
             item.pageId,
-            item.planned.note.title,
+            title,
             conversion.storage,
             current.version,
             signal
@@ -4759,8 +4788,10 @@ var Publisher = class {
             pageUrl: pageUrl(
               plan.snapshot.baseUrl,
               item.pageId,
-              current.title === item.planned.note.title ? (_e = current.webui) != null ? _e : item.webui : null
-            )
+              current.title === title ? (_e = current.webui) != null ? _e : item.webui : null
+            ),
+            // After a rename in Confluence, keep the old value so the rename stays detectable.
+            pageTitle: title === note.title ? title : (_f = note.publication) == null ? void 0 : _f.pageTitle
           };
           try {
             await this.dependencies.notes.writePublication(item.file, record);
@@ -4775,7 +4806,7 @@ var Publisher = class {
             continue;
           }
           succeeded++;
-          yield { type: "page-updated", title: item.planned.note.title, pageUrl: record.pageUrl };
+          yield { type: "page-updated", title, pageUrl: record.pageUrl };
         } catch (error) {
           if (isAbort(error)) throw error;
           const remaining = claim === null ? null : await this.releaseClaim(claim);
@@ -4830,10 +4861,10 @@ var Publisher = class {
     var _a, _b, _c;
     const misplaced = [];
     for (const child of children) {
-      const savedPageId = (_c = (_a = child.publication) == null ? void 0 : _a.pageId) != null ? _c : (_b = child.legacyPublication) == null ? void 0 : _b.pageId;
-      if (savedPageId === void 0) continue;
+      const savedPageId2 = (_c = (_a = child.publication) == null ? void 0 : _a.pageId) != null ? _c : (_b = child.legacyPublication) == null ? void 0 : _b.pageId;
+      if (savedPageId2 === void 0) continue;
       signal.throwIfAborted();
-      const page = await this.dependencies.repository.getPage(savedPageId, signal);
+      const page = await this.dependencies.repository.getPage(savedPageId2, signal);
       if (page !== null && page.parentPageId !== mainPageId) misplaced.push(child);
     }
     return misplaced;

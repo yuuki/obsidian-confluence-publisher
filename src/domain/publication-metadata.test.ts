@@ -128,3 +128,16 @@ describe('publication metadata', () => {
 		});
 	});
 });
+
+it('round-trips the last published title and ignores a malformed one', () => {
+	const record = {
+		destinationId: 'd', baseUrl: 'https://example.test', spaceKey: 'DOC', parentPageId: '1',
+		pageId: '2', pageUrl: 'https://example.test/2', pageTitle: 'Plan',
+	};
+	const next = writePublication({}, record);
+	expect(readPublication(next, 'd')).toEqual(record);
+
+	(next[PUBLICATIONS_KEY] as Record<string, Record<string, unknown>>).d['page-title'] = 2026;
+	expect(readPublication(next, 'd')).not.toBeNull();
+	expect(readPublication(next, 'd')).not.toHaveProperty('pageTitle');
+});

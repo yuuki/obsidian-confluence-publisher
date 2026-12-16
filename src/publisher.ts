@@ -2,6 +2,7 @@ import { convertMarkdown } from './converter/storage-renderer';
 import {
 	normalizeBaseUrl,
 	isSamePublicationDestination,
+	publicationTitle,
 	type Destination,
 	type DestinationSnapshot,
 	type PublicationPlanResult,
@@ -320,7 +321,7 @@ export class Publisher {
 				}
 			}
 
-			for (const item of resolved) pageTitles.set(item.planned.note.path, item.planned.note.title);
+			for (const item of resolved) pageTitles.set(item.planned.note.path, item.planned.title);
 			for (const item of resolved) {
 				signal.throwIfAborted();
 				try {
@@ -362,9 +363,12 @@ export class Publisher {
 					if (current === null) throw new Error(`Page ${item.pageId} disappeared.`);
 					if (overwrite !== undefined) assertStillReviewed(current, overwrite, item.planned, plan.snapshot);
 					signal.throwIfAborted();
+					// Decide again from the fresh page, which may have been renamed since planning.
+					const { note } = item.planned;
+					const title = overwrite !== undefined ? note.title : publicationTitle(note, current);
 					await this.dependencies.repository.updatePage(
 						item.pageId,
-						item.planned.note.title,
+						title,
 						conversion.storage,
 						current.version,
 						signal,
@@ -377,7 +381,9 @@ export class Publisher {
 						pageId: item.pageId,
 						// A title-based webui link from before a rename can point to the wrong page.
 						pageUrl: pageUrl(plan.snapshot.baseUrl, item.pageId,
-							current.title === item.planned.note.title ? current.webui ?? item.webui : null),
+							current.title === title ? current.webui ?? item.webui : null),
+						// After a rename in Confluence, keep the old value so the rename stays detectable.
+						pageTitle: title === note.title ? title : note.publication?.pageTitle,
 					};
 					try {
 						await this.dependencies.notes.writePublication(item.file, record);
@@ -390,7 +396,7 @@ export class Publisher {
 						continue;
 					}
 					succeeded++;
-					yield { type: 'page-updated', title: item.planned.note.title, pageUrl: record.pageUrl };
+					yield { type: 'page-updated', title, pageUrl: record.pageUrl };
 				} catch (error) {
 					if (isAbort(error)) throw error;
 					const remaining = claim === null ? null : await this.releaseClaim(claim);

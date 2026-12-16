@@ -23,6 +23,7 @@ export function readPublication(
 		pageId: value['page-id'] as string,
 		pageUrl: value['page-url'] as string,
 		...(destinationParentPageId === undefined ? {} : { destinationParentPageId }),
+		...(typeof value['page-title'] === 'string' ? { pageTitle: value['page-title'] } : {}),
 	};
 }
 
@@ -63,6 +64,7 @@ export function writePublication(
 		...(record.destinationParentPageId === undefined
 			? {}
 			: { 'destination-parent-page-id': record.destinationParentPageId }),
+		...(record.pageTitle === undefined ? {} : { 'page-title': record.pageTitle }),
 	};
 	const next: Record<string, unknown> = { ...frontmatter, [PUBLICATIONS_KEY]: current };
 	delete next['confluence-page-id'];

@@ -405,7 +405,7 @@ export class ConfluenceSettingTab extends PluginSettingTab {
 		new Setting(containerEl)
 			.setName('Title source')
 			.setDesc(
-				'Determine the Confluence page title from frontmatter "title" field or the filename',
+				'Determine the Confluence page title from frontmatter "title" field or the filename. A title changed in Confluence is kept.',
 			)
 			.addDropdown((dropdown) =>
 				dropdown

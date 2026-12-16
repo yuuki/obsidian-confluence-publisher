@@ -106,6 +106,7 @@ export async function planOverwrite(input: {
 
 	const planned: PlannedPage = {
 		note,
+		title: note.title,
 		...(page.parentPageId === snapshot.parentPageId ? {} : { parentPageId: page.parentPageId }),
 		pageId: page.id,
 		operation: 'update',
