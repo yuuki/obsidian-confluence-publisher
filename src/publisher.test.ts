@@ -514,7 +514,9 @@ describe('Publisher', () => {
 			webui: '/display/DOC/Old', id: 'page-1',
 		});
 		vi.mocked(remote.getPage).mockResolvedValue(page);
-		const events = await collect(new Publisher(dependencies(remote)).publish(
+		const deps = dependencies(remote);
+		recordFirst(deps, 'Old');
+		const events = await collect(new Publisher(deps).publish(
 			[file('first.md')], destination(), signal(),
 		));
 		expect(events).toContainEqual({
@@ -582,6 +584,66 @@ it.each([
 	expect(mimeTypeForPath(path)).toBe(expected);
 });
 
+/** Gives first.md a saved publication to page-1 whose last title set by the plugin is known. */
+function recordFirst(deps: ReturnType<typeof dependencies>, pageTitle: string): void {
+	const read = vi.mocked(deps.notes.read).getMockImplementation()!;
+	vi.mocked(deps.notes.read).mockImplementation(async (ref) => {
+		const note = await read(ref);
+		return ref.path !== 'first.md' ? note : { ...note, frontmatter: { ...note.frontmatter,
+			'confluence-publications': { 'dest-1': {
+				'base-url': 'https://example.test/confluence', 'space-key': 'DOC', 'parent-page-id': 'parent-1',
+				'page-id': 'page-1', 'page-url': 'https://example.test/confluence/x', 'page-title': pageTitle,
+			} },
+		} };
+	});
+}
+
+describe('Publisher page titles', () => {
+	const saved = (title: string) => verifiedPublishedPage('first.md', title, { id: 'page-1' });
+
+	it('records the title it gives a new page', async () => {
+		const deps = dependencies(fakeRepository());
+		await collect(new Publisher(deps).publish([file('first.md')], destination(), signal()));
+
+		expect(deps.notes.writePublication).toHaveBeenCalledWith(
+			expect.anything(), expect.objectContaining({ pageTitle: 'First' }),
+		);
+	});
+
+	it('keeps a Confluence title, links to it, and stays able to detect it next time', async () => {
+		const remote = fakeRepository();
+		vi.mocked(remote.getPage).mockResolvedValue(saved('Renamed'));
+		const deps = dependencies(remote, { bodyByPath: { 'first.md': '[[first]]' } });
+		recordFirst(deps, 'First');
+		vi.mocked(deps.notes.resolveLink).mockReturnValue('first.md');
+
+		const events = await collect(new Publisher(deps).publish([file('first.md')], destination(), signal()));
+
+		expect(remote.updatePage).toHaveBeenCalledWith(
+			'page-1', 'Renamed', expect.stringContaining('ri:content-title="Renamed"'), 1, expect.any(AbortSignal),
+		);
+		expect(deps.notes.writePublication).toHaveBeenCalledWith(
+			expect.anything(), expect.objectContaining({ pageTitle: 'First' }),
+		);
+		expect(events).toContainEqual(expect.objectContaining({ type: 'page-updated', title: 'Renamed' }));
+	});
+
+	it('keeps a title changed in Confluence while publishing', async () => {
+		const remote = fakeRepository();
+		const page = saved('First');
+		vi.mocked(remote.getPage).mockImplementation(async () => ({ ...page }));
+		vi.mocked(remote.putAttachment).mockImplementation(async () => { page.title = 'Renamed'; return 'created'; });
+		const deps = dependencies(remote);
+		recordFirst(deps, 'First');
+
+		await collect(new Publisher(deps).publish([file('first.md')], destination(), signal()));
+
+		expect(remote.updatePage).toHaveBeenCalledWith(
+			'page-1', 'Renamed', expect.any(String), 1, expect.any(AbortSignal),
+		);
+	});
+});
+
 describe('Publisher overwrite', () => {
 	const reference = { pageId: '900' };
 	const manual = (override: Partial<ResolvedPage> = {}): ResolvedPage => ({
@@ -627,7 +689,7 @@ describe('Publisher overwrite', () => {
 		expect(vi.mocked(remote.setPageOwnership).mock.invocationCallOrder[0])
 			.toBeLessThan(vi.mocked(remote.updatePage).mock.invocationCallOrder[0]);
 		expect(deps.notes.writePublication).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
-			pageId: '900', parentPageId: 'other-parent', destinationParentPageId: 'parent-1',
+			pageId: '900', parentPageId: 'other-parent', destinationParentPageId: 'parent-1', pageTitle: 'First',
 		}));
 		expect(events[events.length - 1]).toEqual({ type: 'complete', succeeded: 1, failed: 0 });
 	});
@@ -652,7 +714,7 @@ describe('Publisher overwrite', () => {
 
 		expect(remote.createPage).not.toHaveBeenCalled();
 		expect(remote.setPageOwnership).not.toHaveBeenCalled();
-		expect(remote.updatePage).toHaveBeenCalledWith('900', 'first', expect.any(String), 7, expect.any(AbortSignal));
+		expect(remote.updatePage).toHaveBeenCalledWith('900', 'Written by hand', expect.any(String), 7, expect.any(AbortSignal));
 		expect(events[events.length - 1]).toEqual({ type: 'complete', succeeded: 1, failed: 0 });
 	});
 

@@ -77,7 +77,7 @@ Changes that violate an invariant require an explicit replacement design, not a 
 
 ## Destination identity and publication metadata
 
-The settings contain one global Confluence base URL. Each destination has a stable generated ID in addition to its human-readable label, space key, and direct parent page ID. When publication begins, the global base URL and selected destination are combined into a destination snapshot. Notes store publication records under `confluence-publications`, keyed by destination ID. Each record includes that base URL, space, parent, page ID, and page URL.
+The settings contain one global Confluence base URL. Each destination has a stable generated ID in addition to its human-readable label, space key, and direct parent page ID. When publication begins, the global base URL and selected destination are combined into a destination snapshot. Notes store publication records under `confluence-publications`, keyed by destination ID. Each record includes that base URL, space, parent, page ID, page URL, and the last title the plugin set.
 
 ### Why this choice
 
@@ -139,7 +139,7 @@ Publication runs in two stages after preflight:
 1. Resolve all update targets and create required placeholder pages. A new placeholder receives its ownership property immediately.
 2. Build the complete link map, render each note, upload referenced attachments, update page content, and finally write publication frontmatter.
 
-Selected notes use their planned titles. Links to unselected but previously published notes use the title currently returned by a remotely verified owned page. This prevents a local rename from generating a link to a title that has not yet been published.
+Selected notes use their planned titles. For an existing page this is the note title only while the remote title still equals the last title the plugin set; otherwise the page was renamed in Confluence and the plan keeps the remote title. Comparing against the recorded title distinguishes a rename in Confluence from a rename of the note, which comparing the two current titles cannot do. Duplicate titles among published notes are therefore checked after remote lookup. Links to unselected but previously published notes use the title currently returned by a remotely verified owned page. This prevents a local rename from generating a link to a title that has not yet been published.
 
 ### Why this choice
 

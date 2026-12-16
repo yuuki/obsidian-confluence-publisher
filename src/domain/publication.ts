@@ -16,6 +16,8 @@ export interface PublicationRecord extends DestinationSnapshot {
 	destinationParentPageId?: string;
 	pageId: string;
 	pageUrl: string;
+	/** Title this plugin last gave the page. Absent in records written before titles were tracked. */
+	pageTitle?: string;
 }
 
 export interface LegacyPublication {
@@ -65,6 +67,8 @@ export interface NoteCandidate extends NoteInput {
 
 export interface PlannedPage {
 	note: NoteCandidate;
+	/** Title the page will have, which differs from the note title after a rename in Confluence. */
+	title: string;
 	parentPageId?: string;
   pageId: string | null;
   operation: 'create' | 'update';
@@ -105,6 +109,16 @@ export interface PublishRepository extends PageLookup {
   deletePage(pageId: string, signal: AbortSignal): Promise<void>;
   updatePage(pageId: string, title: string, body: string, currentVersion: number, signal: AbortSignal): Promise<void>;
   putAttachment(pageId: string, filename: string, data: ArrayBuffer, mimeType: string, signal: AbortSignal): Promise<'created' | 'updated'>;
+}
+
+/**
+ * Chooses the title for an existing page. A title that differs from the one this plugin last
+ * set was changed in Confluence and is kept; otherwise the page follows the note title. When
+ * the last title is unknown, the Confluence title is kept because a rename cannot be ruled out.
+ */
+export function publicationTitle(note: NoteCandidate, page: Pick<ResolvedPage, 'id' | 'title'>): string {
+  const lastTitle = note.publication?.pageId === page.id ? note.publication.pageTitle : undefined;
+  return page.title === lastTitle ? note.title : page.title;
 }
 
 export function normalizeBaseUrl(value: string): string {

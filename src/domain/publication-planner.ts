@@ -1,6 +1,7 @@
 import {
 	destinationSnapshot,
 	isSamePublicationDestination,
+	publicationTitle,
 	type Destination,
 	type DestinationSnapshot,
 	type NoteCandidate,
@@ -35,6 +36,7 @@ export async function buildPublicationPlan(input: PlannerInput): Promise<Publica
 		else pages.push(resolution.page);
 	}
 
+	remoteIssues.push(...duplicateTitles(pages));
 	return remoteIssues.length > 0
 		? { ok: false, issues: remoteIssues }
 		: { ok: true, snapshot, pages };
@@ -59,10 +61,13 @@ function validateLocalInput(snapshot: DestinationSnapshot, notes: NoteCandidate[
 		});
 	}
 
-	issues.push(...collectDuplicates(notes, (note) => note.title.trim(), 'duplicate-title', 'Duplicate publication title'));
+	// Published pages may have been renamed in Confluence, so their titles are compared after lookup.
+	issues.push(...duplicateTitles(notes
+		.filter((note) => savedPageId(note) === null)
+		.map((note) => ({ note, title: note.title }))));
 	issues.push(...collectDuplicates(
 		notes,
-		(note) => note.publication?.pageId ?? note.legacyPublication?.pageId ?? '',
+		(note) => savedPageId(note) ?? '',
 		'duplicate-page-id',
 		'Duplicate Confluence page ID',
 	));
@@ -99,6 +104,17 @@ function validateLocalInput(snapshot: DestinationSnapshot, notes: NoteCandidate[
 	}
 
 	return issues;
+}
+
+function savedPageId(note: NoteCandidate): string | null {
+	return note.publication?.pageId ?? note.legacyPublication?.pageId ?? null;
+}
+
+function duplicateTitles(pages: Array<Pick<PlannedPage, 'note' | 'title'>>): PlanIssue[] {
+	const titles = new Map(pages.map(({ note, title }) => [note, title.trim()]));
+	return collectDuplicates(
+		[...titles.keys()], (note) => titles.get(note) ?? '', 'duplicate-title', 'Duplicate publication title',
+	);
 }
 
 function collectDuplicates(
@@ -151,9 +167,9 @@ async function resolveNote(
 	signal: AbortSignal,
 ): Promise<{ page: PlannedPage } | { issue: PlanIssue }> {
 	const isLegacy = note.publication === null && note.legacyPublication !== null;
-	const savedPageId = note.publication?.pageId ?? note.legacyPublication?.pageId ?? null;
-	if (savedPageId !== null) {
-		const savedPage = await repository.getPage(savedPageId, signal);
+	const savedId = savedPageId(note);
+	if (savedId !== null) {
+		const savedPage = await repository.getPage(savedId, signal);
 		signal.throwIfAborted();
 		if (savedPage !== null) return resolveSavedPage(snapshot, parentPageId, note, savedPage, isLegacy);
 	}
@@ -165,6 +181,7 @@ async function resolveNote(
 		return {
 			page: {
 				note,
+				title: note.title,
 				...(parentPageId === snapshot.parentPageId ? {} : { parentPageId }),
 				pageId: null,
 				operation: 'create',
@@ -188,6 +205,7 @@ async function resolveNote(
 	return {
 		page: {
 			note,
+			title: publicationTitle(note, candidate),
 			...(parentPageId === snapshot.parentPageId ? {} : { parentPageId }),
 			pageId: candidate.id,
 			operation: 'update',
@@ -220,6 +238,7 @@ function resolveSavedPage(
 	return {
 		page: {
 			note,
+			title: publicationTitle(note, page),
 			...(parentPageId === snapshot.parentPageId ? {} : { parentPageId }),
 			pageId: page.id,
 			operation: 'update',

@@ -67,7 +67,7 @@ Open Obsidian → Settings → Confluence Publisher.
 | **Destinations** | One or more presets containing an optional label, Space Key, and direct Parent Page ID. Incomplete rows remain editable but cannot be selected for publishing. |
 | **Authentication** | Server/DC: Personal Access Token or Basic Auth. Cloud: account email and API token (sent as Basic Auth), stored separately from the Server/DC credentials so switching deployments never sends one product's credentials to the other. Choose **API token (classic)** or **API token with scopes**; see [Scoped API tokens](#scoped-api-tokens-cloud). |
 | **Strip frontmatter** | Remove YAML frontmatter from published content (enabled by default). |
-| **Title source** | Use the frontmatter `title` value when present, or use the note filename. |
+| **Title source** | Use the frontmatter `title` value when present, or use the note filename. A title changed later in Confluence is kept; see [Page titles](#page-titles). |
 
 To find a Parent Page ID, open the target parent page and locate `pageId=123456` in its URL (Server/DC) or the number in `/wiki/spaces/KEY/pages/123456/...` (Cloud). On Cloud, the Space Key is the key shown in `/wiki/spaces/KEY/`; personal spaces use keys such as `~5f1a...`.
 
@@ -116,6 +116,14 @@ Review reads the selected notes locally. If a note is moved, replaced, or edited
 
 Only one publish can run at a time. **Cancel** stops new network work and waits for the current request to finish canceling. Completed changes are kept. The results dialog links to successfully published pages and brings the first error into view if any occurred. If Confluence accepted an update but the local publication record could not be saved, the results count the page as published and flag the unsaved record separately.
 
+### Page titles
+
+A new page takes the note title. After that you can rename the page in Confluence, and publishing the note again updates the body but keeps your title. Links from other notes use the new title the next time those notes are published.
+
+If the title was not changed in Confluence, changing the note title renames the page on the next publish. If both changed, the Confluence title wins. To let the note control the title again, rename the page in Confluence to match the note title and publish once.
+
+The plugin detects a rename by comparing the page with `page-title`, the last title it set. Pages published before this was recorded keep their current Confluence title until it matches the note title at a publish. Overwriting a page always applies the note title shown in the review.
+
 ### Overwrite an existing page
 
 Use this to take over a page that was written by hand or by another tool.
@@ -150,6 +158,7 @@ confluence-publications:
     parent-page-id: "12345"
     page-id: "67890"
     page-url: https://confluence.example.com/pages/viewpage.action?pageId=67890
+    page-title: My note
 ```
 
 The key under `confluence-publications` is the destination ID managed by the plugin. The record is written only after the page content and all referenced attachments succeed.
