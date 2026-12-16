@@ -474,9 +474,24 @@ describe('Publisher', () => {
 
 		expect(remote.updatePage).toHaveBeenCalledTimes(1);
 		expect(events).toContainEqual(expect.objectContaining({
-			type: 'failed', phase: 'content-update', error: 'local metadata write failed',
+			type: 'failed', phase: 'metadata-write', error: 'local metadata write failed',
 		}));
 		expect(events[events.length - 1]).toEqual({ type: 'complete', succeeded: 0, failed: 1 });
+	});
+
+	it('uses the stable page ID when the update changes a title-based link', async () => {
+		const remote = fakeRepository();
+		const page = verifiedPublishedPage('first.md', 'Old', {
+			webui: '/display/DOC/Old', id: 'page-1',
+		});
+		vi.mocked(remote.getPage).mockResolvedValue(page);
+		const events = await collect(new Publisher(dependencies(remote)).publish(
+			[file('first.md')], destination(), signal(),
+		));
+		expect(events).toContainEqual({
+			type: 'page-updated', title: 'First',
+			pageUrl: 'https://example.test/confluence/pages/viewpage.action?pageId=page-1',
+		});
 	});
 
 	it.each([
@@ -578,7 +593,6 @@ function dependencies(remote: PublishRepository, options: DependencyOptions = {}
 					: entry.title,
 			})),
 		),
-		listPublicationCandidates: vi.fn(async () => []),
 		resolveLink: vi.fn((target: string) => {
 			if (target === 'third') return 'third.md';
 			if (target === 'note') return 'note.md';

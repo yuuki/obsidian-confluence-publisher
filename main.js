@@ -34,11 +34,26 @@ __export(main_exports, {
   default: () => ConfluencePublisherPlugin
 });
 module.exports = __toCommonJS(main_exports);
-var import_crypto3 = require("crypto");
+var import_crypto5 = require("crypto");
 var import_obsidian7 = require("obsidian");
 
-// src/settings.ts
+// src/ui/dialog.ts
 var import_crypto = require("crypto");
+function labelDialog(modal, title, description) {
+  const { modalEl, titleEl } = modal;
+  titleEl.textContent = title;
+  titleEl.id || (titleEl.id = (0, import_crypto.randomUUID)());
+  modalEl.setAttribute("role", "dialog");
+  modalEl.setAttribute("aria-modal", "true");
+  modalEl.setAttribute("aria-labelledby", titleEl.id);
+  if (description) {
+    description.id || (description.id = (0, import_crypto.randomUUID)());
+    modalEl.setAttribute("aria-describedby", description.id);
+  }
+}
+
+// src/settings.ts
+var import_crypto2 = require("crypto");
 var import_obsidian = require("obsidian");
 
 // src/domain/connection.ts
@@ -639,7 +654,7 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
       (btn) => btn.setButtonText("Add destination").setCta().onClick(async () => {
         var _a, _b, _c;
         this.plugin.settings.destinations.push({
-          id: (0, import_crypto.randomUUID)(),
+          id: (0, import_crypto2.randomUUID)(),
           label: "",
           spaceKey: "",
           parentPageId: ""
@@ -852,7 +867,6 @@ var RemoveDestinationModal = class extends import_obsidian.Modal {
     this.onConfirm = onConfirm;
   }
   onOpen() {
-    this.titleEl.textContent = "Remove destination?";
     const { label, spaceKey, parentPageId } = this.destination;
     this.contentEl.style.overflowWrap = "anywhere";
     this.contentEl.createEl("strong", { text: label || spaceKey || "Unnamed destination" });
@@ -860,9 +874,10 @@ var RemoveDestinationModal = class extends import_obsidian.Modal {
       text: `Space: ${spaceKey || "Not set"} \xB7 Parent page ID: ${parentPageId || "Not set"}`,
       cls: "setting-item-description"
     });
-    this.contentEl.createEl("p", {
+    const warning = this.contentEl.createEl("p", {
       text: "Confluence pages and note metadata will be kept. Adding this destination again creates a new ID, so existing publications will no longer be linked to it."
     });
+    labelDialog(this, "Remove destination?", warning);
     const buttons = this.contentEl.createDiv({ cls: "modal-button-container" });
     const cancel = buttons.createEl("button", { text: "Cancel" });
     cancel.addEventListener("click", () => this.close());
@@ -982,7 +997,7 @@ var FileSelectModal = class extends import_obsidian2.Modal {
   onOpen() {
     var _a;
     const { contentEl } = this;
-    this.titleEl.textContent = "Select notes to publish";
+    labelDialog(this, "Select notes to publish");
     contentEl.addClass("confluence-file-select");
     contentEl.createEl("style", { text: STYLES });
     const { current, outgoing, backlinks } = this.getNotes();
@@ -1108,6 +1123,7 @@ var FileSelectModal = class extends import_obsidian2.Modal {
       count.textContent = `${checked} / ${matched}  ${collapsed ? "\u25B8" : "\u25BE"}`;
       bulk.checked = checked === matched && matched > 0;
       bulk.indeterminate = checked > 0 && checked < matched;
+      bulk.dataset.indeterminate = String(bulk.indeterminate);
       return { matched, visibleSelected: collapsed ? 0 : checked };
     };
   }
@@ -1156,6 +1172,7 @@ function initialProgressState() {
   return {
     totalPages: 0,
     completedPages: 0,
+    unsavedRecords: 0,
     succeeded: 0,
     failed: 0,
     done: false,
@@ -1177,30 +1194,21 @@ function reduceProgress(state, event) {
     case "planned":
       return runningState(state, { totalPages: event.total });
     case "page-updated":
-      return runningState(state, {
-        completedPages: Math.min(state.completedPages + 1, state.totalPages)
-      });
     case "failed":
-      if (event.phase !== "content-update") return state;
+      if (event.type === "failed" && event.phase !== "content-update" && event.phase !== "metadata-write") return state;
       return runningState(state, {
-        completedPages: Math.min(state.completedPages + 1, state.totalPages)
+        completedPages: Math.min(state.completedPages + 1, state.totalPages),
+        unsavedRecords: state.unsavedRecords + (event.type === "failed" && event.phase === "metadata-write" ? 1 : 0)
       });
     case "cancelled":
-      return {
-        ...state,
-        succeeded: event.succeeded,
-        failed: event.failed,
-        done: true,
-        cancelled: true,
-        label: event.succeeded || event.failed ? `Cancelled \xB7 ${event.succeeded} published, ${event.failed} failed` : "Cancelled before any pages finished."
-      };
     case "complete":
       return {
         ...state,
         succeeded: event.succeeded,
         failed: event.failed,
         done: true,
-        label: event.failed ? `${event.succeeded} published, ${event.failed} failed` : `${event.succeeded} page${event.succeeded === 1 ? "" : "s"} published`
+        cancelled: event.type === "cancelled",
+        label: resultLabel(event, state.unsavedRecords)
       };
     case "page-created":
     case "attachment-created":
@@ -1215,6 +1223,16 @@ function runningState(state, changes) {
     label: `Publishing ${next.completedPages} / ${next.totalPages} pages...`
   };
 }
+function resultLabel(event, unsaved) {
+  const published = event.succeeded + unsaved;
+  const failed = event.failed - unsaved;
+  const cancelled = event.type === "cancelled";
+  if (cancelled && !published && !failed) return "Cancelled before any pages finished.";
+  if (!cancelled && !event.failed) return `${published} page${published === 1 ? "" : "s"} published`;
+  const summary = `${published} published, ${failed} failed`;
+  const warning = unsaved ? ` \xB7 ${unsaved} local record${unsaved === 1 ? "" : "s"} not saved` : "";
+  return (cancelled ? "Cancelled \xB7 " : "") + summary + warning;
+}
 
 // src/ui/progress-modal.ts
 var ProgressModal = class extends import_obsidian4.Modal {
@@ -1226,7 +1244,7 @@ var ProgressModal = class extends import_obsidian4.Modal {
   onOpen() {
     const { contentEl } = this;
     contentEl.addClass("confluence-progress");
-    this.titleEl.textContent = "Publishing to Confluence";
+    labelDialog(this, "Publishing to Confluence");
     this.statusEl = contentEl.createDiv({ cls: "confluence-progress-status", text: this.state.label });
     this.statusEl.setAttribute("role", "status");
     this.progressBar = contentEl.createEl("progress", { cls: "confluence-progress-bar" });
@@ -1289,7 +1307,8 @@ var ProgressModal = class extends import_obsidian4.Modal {
       case "failed":
         line.addClass("confluence-log-error");
         line.style.color = "var(--text-error)";
-        line.textContent = event.title ? `${event.title}: ${event.error}` : event.error;
+        const message = event.phase === "metadata-write" ? `Published to Confluence, but the local record could not be saved. ${event.error}` : event.error;
+        line.textContent = event.title ? `${event.title}: ${message}` : message;
         break;
     }
     if (atBottom) logEl.scrollTop = logEl.scrollHeight;
@@ -1312,13 +1331,14 @@ var PublishReviewModal = class extends import_obsidian5.Modal {
     var _a;
     const { contentEl } = this;
     const { site, destination, files, options: options2, canGoBack } = this.review;
-    this.titleEl.textContent = "Review before publishing";
     contentEl.style.overflowWrap = "anywhere";
-    contentEl.createEl("strong", { text: destination.label || destination.spaceKey });
-    contentEl.createDiv({ text: site, cls: "setting-item-description" });
-    contentEl.createDiv({
-      text: `Space: ${destination.spaceKey} \xB7 Parent page ID: ${destination.parentPageId}`
+    const target = contentEl.createDiv();
+    target.createEl("strong", { text: destination.label || destination.spaceKey });
+    target.createDiv({ text: site, cls: "setting-item-description" });
+    target.createDiv({
+      text: `Space: ${destination.spaceKey} \xB7 Destination parent ID: ${destination.parentPageId}`
     });
+    labelDialog(this, "Review before publishing", target);
     const list2 = contentEl.createDiv({ cls: "confluence-review-list" });
     list2.style.cssText = "margin-top:16px;max-height:40vh;overflow-y:auto";
     list2.setAttribute("role", "list");
@@ -1329,6 +1349,8 @@ var PublishReviewModal = class extends import_obsidian5.Modal {
       row.style.cssText = "padding:6px 0;border-top:1px solid var(--background-modifier-border)";
       if ((_a = options2.outgoingChildPaths) == null ? void 0 : _a.has(file.path)) {
         row.createDiv({ cls: "setting-item-description", text: `Child of ${options2.mainPath}` });
+      } else if (file.savedParentPageId) {
+        row.createDiv({ cls: "setting-item-description", text: `Keeps parent page ID: ${file.savedParentPageId}` });
       }
     }
     const buttons = contentEl.createDiv({ cls: "modal-button-container" });
@@ -3417,7 +3439,7 @@ var parser = _Parser.parse;
 var lexer = _Lexer.lex;
 
 // src/converter/attachment-name.ts
-var import_crypto2 = require("crypto");
+var import_crypto3 = require("crypto");
 function attachmentNameForPath(vaultPath) {
   const normalizedPath = vaultPath.replace(/\\/g, "/");
   const basename = normalizedPath.slice(normalizedPath.lastIndexOf("/") + 1);
@@ -3426,8 +3448,8 @@ function attachmentNameForPath(vaultPath) {
   const safeExtension = dot > 0 ? basename.slice(dot + 1).toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") : "";
   const extension = safeExtension ? `.${safeExtension}` : "";
   const safeStem = stem.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "attachment";
-  const digest = (0, import_crypto2.createHash)("sha256").update(normalizedPath).digest("hex").slice(0, 12);
-  return `${safeStem}-${digest}${extension}`;
+  const digest2 = (0, import_crypto3.createHash)("sha256").update(normalizedPath).digest("hex").slice(0, 12);
+  return `${safeStem}-${digest2}${extension}`;
 }
 
 // src/converter/obsidian-marked-extension.ts
@@ -4158,6 +4180,7 @@ function isExpectedOwnership(ownership, destinationId, sourcePath) {
 }
 
 // src/obsidian/note-repository.ts
+var import_crypto4 = require("crypto");
 var import_obsidian6 = require("obsidian");
 var FRONTMATTER_START_RE = /^---\r?\n/;
 var FRONTMATTER_RE = /^---\r?\n([\s\S]*?)^---[ \t]*(?:\r?\n|$)/m;
@@ -4201,10 +4224,17 @@ function resolveNoteTitle(note, titleSource) {
 var ObsidianNoteRepository = class {
   constructor(app) {
     this.app = app;
+    // One repository per review and publish. A vault path can be reused by a different note.
+    this.reviewed = /* @__PURE__ */ new Map();
   }
   async read(file) {
     const obsidianFile = this.getFile(file.path);
-    return parseNoteSource(file.path, file.basename, await this.app.vault.cachedRead(obsidianFile));
+    const raw = await this.app.vault.cachedRead(obsidianFile);
+    const expected = this.reviewed.get(file.path);
+    if (expected && (this.getFile(file.path) !== obsidianFile || digest(raw) !== expected.digest)) {
+      throw changedNote(file.path);
+    }
+    return parseNoteSource(file.path, file.basename, raw);
   }
   listMarkdownFiles() {
     return this.app.vault.getMarkdownFiles().map(toFileRef);
@@ -4221,12 +4251,22 @@ var ObsidianNoteRepository = class {
     }
     return published;
   }
-  async listPublicationCandidates(destinationId) {
+  async prepareReview(destinationId, selection) {
+    const files = (selection != null ? selection : this.app.vault.getMarkdownFiles()).map((file) => ({
+      file,
+      ref: toFileRef(file)
+    }));
     const candidates = [];
-    for (const file of this.listMarkdownFiles()) {
-      const note = await this.readForVaultScan(file);
-      if (note === null) continue;
-      if (readPublication(note.frontmatter, destinationId) !== null || readLegacyPublication(note.frontmatter) !== null) candidates.push(file);
+    for (const { file, ref } of files) {
+      if (this.getFile(ref.path) !== file) throw changedNote(ref.path);
+      const note = selection ? await this.read(ref) : await this.readForVaultScan(ref);
+      if (!note) continue;
+      const record = readPublication(note.frontmatter, destinationId);
+      if (!selection && !record && !readLegacyPublication(note.frontmatter)) continue;
+      if (this.getFile(ref.path) !== file) throw changedNote(ref.path);
+      this.reviewed.set(ref.path, { file, digest: digest(note.raw) });
+      const child = (record == null ? void 0 : record.destinationParentPageId) !== void 0 && record.parentPageId !== record.destinationParentPageId;
+      candidates.push(child ? { ...ref, savedParentPageId: record.parentPageId } : ref);
     }
     return candidates;
   }
@@ -4238,8 +4278,10 @@ var ObsidianNoteRepository = class {
     return this.app.vault.readBinary(this.getFile(path));
   }
   async writePublication(file, record) {
+    if (this.reviewed.has(file.path)) await this.read(file);
     const obsidianFile = this.getFile(file.path);
     await this.app.fileManager.processFrontMatter(obsidianFile, (frontmatter) => {
+      if (this.getFile(file.path) !== obsidianFile) throw changedNote(file.path);
       const next = writePublication(frontmatter, record);
       for (const key of Object.keys(frontmatter)) delete frontmatter[key];
       Object.assign(frontmatter, next);
@@ -4247,6 +4289,8 @@ var ObsidianNoteRepository = class {
   }
   getFile(path) {
     const file = this.app.vault.getAbstractFileByPath(path);
+    const expected = this.reviewed.get(path);
+    if (expected && (file !== expected.file || expected.file.path !== path)) throw changedNote(path);
     if (file === null || !("extension" in file)) {
       throw new Error(`Vault file not found: ${path}`);
     }
@@ -4263,6 +4307,12 @@ var ObsidianNoteRepository = class {
 };
 function toFileRef(file) {
   return { path: file.path, basename: file.basename, extension: file.extension };
+}
+function digest(raw) {
+  return (0, import_crypto4.createHash)("sha256").update(raw).digest("hex");
+}
+function changedNote(path) {
+  return new Error(`Note changed or moved: ${path}. Review the selection again.`);
 }
 
 // src/publisher.ts
@@ -4495,9 +4545,25 @@ var Publisher = class {
             parentPageId: (_c = item.planned.parentPageId) != null ? _c : plan.snapshot.parentPageId,
             destinationParentPageId: plan.snapshot.parentPageId,
             pageId: item.pageId,
-            pageUrl: pageUrl(plan.snapshot.baseUrl, item.pageId, (_d = current.webui) != null ? _d : item.webui)
+            // A title-based webui link from before a rename can point to the wrong page.
+            pageUrl: pageUrl(
+              plan.snapshot.baseUrl,
+              item.pageId,
+              current.title === item.planned.note.title ? (_d = current.webui) != null ? _d : item.webui : null
+            )
           };
-          await this.dependencies.notes.writePublication(item.file, record);
+          try {
+            await this.dependencies.notes.writePublication(item.file, record);
+          } catch (error) {
+            failed++;
+            yield {
+              type: "failed",
+              title: item.planned.note.title,
+              phase: "metadata-write",
+              error: errorMessage(error)
+            };
+            continue;
+          }
           succeeded++;
           yield { type: "page-updated", title: item.planned.note.title, pageUrl: record.pageUrl };
         } catch (error) {
@@ -5253,6 +5319,7 @@ var ConfluencePublisherPlugin = class extends import_obsidian7.Plugin {
   constructor() {
     super(...arguments);
     this.settings = DEFAULT_SETTINGS;
+    this.preparingReview = false;
     this.activePublish = null;
   }
   async onload() {
@@ -5264,7 +5331,7 @@ var ConfluencePublisherPlugin = class extends import_obsidian7.Plugin {
       callback: () => {
         const picker = new FileSelectModal(
           this.app,
-          (selection) => this.selectDestinationAndPublish(selection, picker)
+          (selection) => this.selectDestination((dest) => this.reviewPublish(dest, selection, picker))
         );
         picker.open();
       }
@@ -5275,39 +5342,27 @@ var ConfluencePublisherPlugin = class extends import_obsidian7.Plugin {
       checkCallback: (checking) => {
         const file = this.app.workspace.getActiveFile();
         if (file === null || file.extension.toLowerCase() !== "md") return false;
-        if (!checking) this.selectDestinationAndPublish({ files: [file], mainFile: file, outgoingChildPaths: /* @__PURE__ */ new Set() });
+        if (!checking) this.selectDestination((dest) => this.reviewPublish(dest, {
+          files: [file],
+          mainFile: file,
+          outgoingChildPaths: /* @__PURE__ */ new Set()
+        }));
         return true;
       }
     });
     this.addCommand({
       id: "update-published",
       name: "Update already published notes",
-      callback: () => this.selectDestination((destination) => {
-        void this.updatePublished(destination);
-      })
+      callback: () => this.selectDestination((dest) => this.reviewPublish(dest))
     });
   }
   async loadSettings() {
     const data = await this.loadData();
     this.settings = await loadMigratedSettings(
       data,
-      import_crypto3.randomUUID,
+      import_crypto5.randomUUID,
       (settings) => this.saveData(settings)
     );
-  }
-  selectDestinationAndPublish(selection, picker) {
-    const { files } = selection;
-    if (files.length === 0) {
-      new import_obsidian7.Notice("No files selected.");
-      return;
-    }
-    this.selectDestination((destination) => {
-      var _a;
-      return this.reviewPublish(files, destination, {
-        mainPath: (_a = selection.mainFile) == null ? void 0 : _a.path,
-        outgoingChildPaths: selection.outgoingChildPaths
-      }, picker);
-    });
   }
   selectDestination(onChoose) {
     if (this.activePublish !== null) {
@@ -5327,52 +5382,51 @@ var ConfluencePublisherPlugin = class extends import_obsidian7.Plugin {
     }
     new DestinationSelectModal(this.app, destinations, onChoose).open();
   }
-  async updatePublished(destination) {
+  async reviewPublish(target, selection, picker) {
+    var _a;
+    if (this.preparingReview || this.activePublish) {
+      new import_obsidian7.Notice("A Confluence publish is already in progress.");
+      return;
+    }
+    this.preparingReview = true;
     try {
+      const destination = { ...target };
+      const errors = validateDestination(destination);
+      if (selection) errors.push(...validatePublishFiles(selection.files));
+      if (errors.length) {
+        new import_obsidian7.Notice(errors.join("\n"));
+        return;
+      }
+      const connection = createConfluenceConnection(this.settings);
       const notes = new ObsidianNoteRepository(this.app);
-      const files = await notes.listPublicationCandidates(destination.id);
-      if (files.length === 0) {
+      const publisher = new Publisher({
+        notes,
+        repository: connection.repository,
+        // Publication records and page links use the site URL, never the API gateway.
+        settings: { ...this.settings, confluenceUrl: connection.siteUrl }
+      });
+      const options2 = {
+        mainPath: (_a = selection == null ? void 0 : selection.mainFile) == null ? void 0 : _a.path,
+        outgoingChildPaths: selection == null ? void 0 : selection.outgoingChildPaths
+      };
+      const files = await notes.prepareReview(destination.id, selection == null ? void 0 : selection.files);
+      if (picker && !picker.containerEl.isConnected) return;
+      if (!files.length) {
         new import_obsidian7.Notice("No notes are published to this destination.");
         return;
       }
-      this.reviewPublish(files, destination);
-    } catch (error) {
-      new import_obsidian7.Notice(`Unable to scan published notes: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
-  reviewPublish(files, destination, options2 = {}, picker) {
-    if (this.activePublish !== null) {
-      new import_obsidian7.Notice("A Confluence publish is already running.");
-      return;
-    }
-    const errors = [
-      ...validateDestination(destination),
-      ...validatePublishFiles(files)
-    ];
-    if (errors.length > 0) {
-      new import_obsidian7.Notice(errors.join("\n"));
-      return;
-    }
-    let connection;
-    try {
-      connection = createConfluenceConnection(this.settings);
+      const review = { site: connection.siteUrl, destination, files, options: options2, canGoBack: !!picker };
+      new PublishReviewModal(this.app, review, () => {
+        picker == null ? void 0 : picker.close();
+        void this.runPublish(review, publisher);
+      }).open();
     } catch (error) {
       new import_obsidian7.Notice(error instanceof Error ? error.message : String(error));
-      return;
+    } finally {
+      this.preparingReview = false;
     }
-    const review = {
-      site: connection.siteUrl,
-      destination: { ...destination },
-      files: files.map(({ path, extension, basename }) => ({ path, extension, basename })),
-      options: options2,
-      canGoBack: !!picker
-    };
-    new PublishReviewModal(this.app, review, () => {
-      picker == null ? void 0 : picker.close();
-      void this.runPublish(review, connection);
-    }).open();
   }
-  async runPublish({ files, destination, options: options2 }, connection) {
+  async runPublish({ files, destination, options: options2 }, publisher) {
     if (this.activePublish !== null) {
       new import_obsidian7.Notice("A Confluence publish is already running.");
       return;
@@ -5382,7 +5436,6 @@ var ConfluencePublisherPlugin = class extends import_obsidian7.Plugin {
     const progressModal = new ProgressModal(this.app, () => controller.abort());
     progressModal.open();
     try {
-      const publisher = this.createPublisher(connection);
       for await (const event of publisher.publish(files, destination, controller.signal, options2)) {
         progressModal.handleEvent(event);
       }
@@ -5399,13 +5452,5 @@ var ConfluencePublisherPlugin = class extends import_obsidian7.Plugin {
     } finally {
       this.activePublish = null;
     }
-  }
-  createPublisher(connection) {
-    return new Publisher({
-      notes: new ObsidianNoteRepository(this.app),
-      repository: connection.repository,
-      // Publication records and page links use the site URL, never the API gateway.
-      settings: { ...this.settings, confluenceUrl: connection.siteUrl }
-    });
   }
 };

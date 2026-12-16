@@ -36,7 +36,7 @@ export type ProgressEvent =
 	| {
 		type: 'failed';
 		title: string | null;
-		phase: 'preflight' | 'page-resolution' | 'content-update';
+		phase: 'preflight' | 'page-resolution' | 'content-update' | 'metadata-write';
 		error: string;
 	}
 	| { type: 'cancelled'; succeeded: number; failed: number }
@@ -306,9 +306,20 @@ export class Publisher {
 						parentPageId: item.planned.parentPageId ?? plan.snapshot.parentPageId,
 						destinationParentPageId: plan.snapshot.parentPageId,
 						pageId: item.pageId,
-						pageUrl: pageUrl(plan.snapshot.baseUrl, item.pageId, current.webui ?? item.webui),
+						// A title-based webui link from before a rename can point to the wrong page.
+						pageUrl: pageUrl(plan.snapshot.baseUrl, item.pageId,
+							current.title === item.planned.note.title ? current.webui ?? item.webui : null),
 					};
-					await this.dependencies.notes.writePublication(item.file, record);
+					try {
+						await this.dependencies.notes.writePublication(item.file, record);
+					} catch (error) {
+						failed++;
+						yield {
+							type: 'failed', title: item.planned.note.title,
+							phase: 'metadata-write', error: errorMessage(error),
+						};
+						continue;
+					}
 					succeeded++;
 					yield { type: 'page-updated', title: item.planned.note.title, pageUrl: record.pageUrl };
 				} catch (error) {

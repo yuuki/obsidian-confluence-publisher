@@ -108,9 +108,11 @@ The Command Palette provides three commands:
 
 In **Publish selected notes**, filter by name or path. Section checkboxes affect matching notes in that section. Filtering or collapsing a section keeps your selections and shows how many are hidden. Choose **Review** to continue.
 
-All three commands show a final review, even with a single destination. If several destinations are available, search by label, space key, or parent page ID. Check the site, space, parent page ID, note paths, and any selected child pages before choosing **Publish**. Use **Back** to edit a selection without losing the filter.
+All three commands show a final review, even with a single destination. If several destinations are available, search by label, space key, or parent page ID. Check the site, space, parent page ID, note paths, and any selected child pages before choosing **Publish**. Existing child pages show their saved parent ID when they will keep that parent. Use **Back** to edit a selection without losing the filter.
 
-Only one publish can run at a time. **Cancel** stops new network work and waits for the current request to finish canceling. Completed changes are kept. The results dialog links to successfully published pages and brings the first error into view if any occurred.
+Review reads the selected notes locally. If a note is moved, replaced, or edited while you review, the plugin stops at preflight. Start the command again to review the latest version.
+
+Only one publish can run at a time. **Cancel** stops new network work and waits for the current request to finish canceling. Completed changes are kept. The results dialog links to successfully published pages and brings the first error into view if any occurred. If Confluence accepted an update but the local publication record could not be saved, the results count the page as published and flag the unsaved record separately.
 
 ### Publication frontmatter
 

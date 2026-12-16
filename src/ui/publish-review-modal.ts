@@ -1,13 +1,14 @@
+import { labelDialog } from './dialog';
 import { App, Modal } from 'obsidian';
 import type { Destination } from '../domain/publication';
-import type { NoteFileRef } from '../obsidian/note-repository';
+import type { ReviewedNote } from '../obsidian/note-repository';
 import type { PublishOptions } from '../publisher';
 import { noteCount } from './note-selection';
 
 export interface PublishReview {
 	site: string;
 	destination: Destination;
-	files: NoteFileRef[];
+	files: ReviewedNote[];
 	options: PublishOptions;
 	canGoBack: boolean;
 }
@@ -24,14 +25,15 @@ export class PublishReviewModal extends Modal {
 	onOpen(): void {
 		const { contentEl } = this;
 		const { site, destination, files, options, canGoBack } = this.review;
-		this.titleEl.textContent = 'Review before publishing';
 		contentEl.style.overflowWrap = 'anywhere';
-		contentEl.createEl('strong', { text: destination.label || destination.spaceKey });
-		contentEl.createDiv({ text: site, cls: 'setting-item-description' });
-		contentEl.createDiv({
-			text: `Space: ${destination.spaceKey} · Parent page ID: ${destination.parentPageId}`,
+		const target = contentEl.createDiv();
+		target.createEl('strong', { text: destination.label || destination.spaceKey });
+		target.createDiv({ text: site, cls: 'setting-item-description' });
+		target.createDiv({
+			text: `Space: ${destination.spaceKey} · Destination parent ID: ${destination.parentPageId}`,
 		});
 
+		labelDialog(this, 'Review before publishing', target);
 		const list = contentEl.createDiv({ cls: 'confluence-review-list' });
 		list.style.cssText = 'margin-top:16px;max-height:40vh;overflow-y:auto';
 		list.setAttribute('role', 'list');
@@ -42,6 +44,8 @@ export class PublishReviewModal extends Modal {
 			row.style.cssText = 'padding:6px 0;border-top:1px solid var(--background-modifier-border)';
 			if (options.outgoingChildPaths?.has(file.path)) {
 				row.createDiv({ cls: 'setting-item-description', text: `Child of ${options.mainPath}` });
+			} else if (file.savedParentPageId) {
+				row.createDiv({ cls: 'setting-item-description', text: `Keeps parent page ID: ${file.savedParentPageId}` });
 			}
 		}
 		const buttons = contentEl.createDiv({ cls: 'modal-button-container' });

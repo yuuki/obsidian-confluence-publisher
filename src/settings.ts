@@ -1,3 +1,4 @@
+import { labelDialog } from './ui/dialog';
 import { randomUUID } from 'crypto';
 import { App, Modal, Notice, PluginSettingTab, Setting, Plugin } from 'obsidian';
 import { detectCloudId } from './confluence/cloud-id';
@@ -431,7 +432,6 @@ class RemoveDestinationModal extends Modal {
 	}
 
 	onOpen(): void {
-		this.titleEl.textContent = 'Remove destination?';
 		const { label, spaceKey, parentPageId } = this.destination;
 		this.contentEl.style.overflowWrap = 'anywhere';
 		this.contentEl.createEl('strong', { text: label || spaceKey || 'Unnamed destination' });
@@ -439,9 +439,10 @@ class RemoveDestinationModal extends Modal {
 			text: `Space: ${spaceKey || 'Not set'} · Parent page ID: ${parentPageId || 'Not set'}`,
 			cls: 'setting-item-description',
 		});
-		this.contentEl.createEl('p', {
+		const warning = this.contentEl.createEl('p', {
 			text: 'Confluence pages and note metadata will be kept. Adding this destination again creates a new ID, so existing publications will no longer be linked to it.',
 		});
+		labelDialog(this, 'Remove destination?', warning);
 		const buttons = this.contentEl.createDiv({ cls: 'modal-button-container' });
 		const cancel = buttons.createEl('button', { text: 'Cancel' });
 		cancel.addEventListener('click', () => this.close());

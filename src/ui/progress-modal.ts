@@ -1,3 +1,4 @@
+import { labelDialog } from './dialog';
 import { App, Modal } from 'obsidian';
 import type { ProgressEvent } from '../publisher';
 import {
@@ -23,7 +24,7 @@ export class ProgressModal extends Modal {
 	onOpen(): void {
 		const { contentEl } = this;
 		contentEl.addClass('confluence-progress');
-		this.titleEl.textContent = 'Publishing to Confluence';
+		labelDialog(this, 'Publishing to Confluence');
 		this.statusEl = contentEl.createDiv({ cls: 'confluence-progress-status', text: this.state.label });
 		this.statusEl.setAttribute('role', 'status');
 
@@ -90,7 +91,10 @@ export class ProgressModal extends Modal {
 			case 'failed':
 				line.addClass('confluence-log-error');
 				line.style.color = 'var(--text-error)';
-				line.textContent = event.title ? `${event.title}: ${event.error}` : event.error;
+				const message = event.phase === 'metadata-write'
+					? `Published to Confluence, but the local record could not be saved. ${event.error}`
+					: event.error;
+				line.textContent = event.title ? `${event.title}: ${message}` : message;
 				break;
 		}
 		if (atBottom) logEl.scrollTop = logEl.scrollHeight;

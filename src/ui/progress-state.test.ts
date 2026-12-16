@@ -26,7 +26,7 @@ describe('progress state', () => {
 		expect(updated.completedPages).toBe(1);
 	});
 
-	it('counts only content update failures as completed pages', () => {
+	it('excludes page resolution failures from completed pages', () => {
 		const planned = reduceProgress(initialProgressState(), { type: 'planned', total: 2 });
 		const resolutionFailure = reduceProgress(planned, {
 			type: 'failed', title: 'One', phase: 'page-resolution', error: 'failed',
@@ -60,6 +60,16 @@ describe('progress state', () => {
 		const failed = reduceProgress(planned, { type: 'complete', succeeded: 0, failed: 3 });
 		expect(failed.completedPages).toBe(0);
 		expect(failed.label).toContain('3 failed');
+	});
+
+	it.each(['complete', 'cancelled'] as const)('reports unsaved local records separately on %s', type => {
+		const planned = reduceProgress(initialProgressState(), { type: 'planned', total: 2 });
+		const partial = reduceProgress(planned, {
+			type: 'failed', title: 'One', phase: 'metadata-write', error: 'Disk full',
+		});
+		const result = reduceProgress(partial, { type, succeeded: 0, failed: 1 });
+		expect(result.completedPages).toBe(1);
+		expect(result.label).toContain('1 published, 0 failed · 1 local record not saved');
 	});
 
 	it.each(eventsAfterCompletion)('keeps completion terminal after $type', (event) => {

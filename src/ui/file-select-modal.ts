@@ -1,3 +1,4 @@
+import { labelDialog } from './dialog';
 import { App, Modal, TFile } from 'obsidian';
 import { groupNotes, noteCount, selectedChildren } from './note-selection';
 
@@ -86,7 +87,7 @@ export class FileSelectModal extends Modal {
 
 	onOpen(): void {
 		const { contentEl } = this;
-		this.titleEl.textContent = 'Select notes to publish';
+		labelDialog(this, 'Select notes to publish');
 		contentEl.addClass('confluence-file-select');
 		contentEl.createEl('style', { text: STYLES });
 
@@ -226,6 +227,8 @@ export class FileSelectModal extends Modal {
 			count.textContent = `${checked} / ${matched}  ${collapsed ? '▸' : '▾'}`;
 			bulk.checked = checked === matched && matched > 0;
 			bulk.indeterminate = checked > 0 && checked < matched;
+			// Obsidian themes use this attribute to draw the mixed-state mark.
+			bulk.dataset.indeterminate = String(bulk.indeterminate);
 			return { matched, visibleSelected: collapsed ? 0 : checked };
 		};
 	}
