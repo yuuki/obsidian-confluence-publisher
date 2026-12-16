@@ -4,6 +4,7 @@ import ConfluencePublisherPlugin from './main';
 import { DEFAULT_SETTINGS } from './domain/settings';
 import { Publisher } from './publisher';
 import { FileSelectModal } from './ui/file-select-modal';
+import { OverwriteTargetModal } from './ui/overwrite-target-modal';
 import { PublishReviewModal } from './ui/publish-review-modal';
 
 vi.mock('obsidian', async () => ({
@@ -23,6 +24,7 @@ vi.mock('./ui/file-select-modal', () => ({
 	FileSelectModal: vi.fn(() => ({ open() {}, close() {}, containerEl: { isConnected: true } })),
 }));
 vi.mock('./ui/publish-review-modal');
+vi.mock('./ui/overwrite-target-modal');
 
 describe('publish review', () => {
 	it.each(['publish-current', 'publish-selected', 'update-published'])(
@@ -69,4 +71,55 @@ describe('publish review', () => {
 			);
 		},
 	);
+});
+
+describe('overwrite review', () => {
+	async function openOverwrite() {
+		const file = { path: 'Team/Plan.md', basename: 'Plan', extension: 'md' } as TFile;
+		const plugin = new ConfluencePublisherPlugin({} as App, {} as PluginManifest);
+		const commands = vi.spyOn(plugin, 'addCommand');
+		await plugin.onload();
+		plugin.app = {
+			workspace: { getActiveFile: () => file },
+			vault: { getAbstractFileByPath: () => file, cachedRead: async () => 'Body' },
+		} as unknown as App;
+		plugin.settings = {
+			...DEFAULT_SETTINGS, confluenceUrl: 'https://example.test', token: 'test',
+			destinations: [{ id: 'target', label: 'Team', spaceKey: 'DOC', parentPageId: '42' }],
+		};
+		vi.mocked(OverwriteTargetModal).mockClear();
+		vi.mocked(PublishReviewModal).mockClear();
+		commands.mock.calls.find(([cmd]) => cmd.id === 'overwrite-existing')![0].checkCallback!(false);
+		return vi.mocked(OverwriteTargetModal).mock.calls[0][3];
+	}
+
+	it('publishes only the reviewed page and version after confirmation', async () => {
+		const submit = await openOverwrite();
+		const overwrite = { pageId: '900', version: 7, currentTitle: 'Old', newTitle: 'Plan', pageUrl: 'https://example.test/x' };
+		const inspect = vi.spyOn(Publisher.prototype, 'inspectOverwrite').mockResolvedValue(overwrite);
+		const publish = vi.spyOn(Publisher.prototype, 'publish').mockImplementation(async function* () {});
+		publish.mockClear();
+
+		await submit('https://example.test/pages/viewpage.action?pageId=900', new AbortController().signal);
+
+		expect(inspect.mock.calls[0][2]).toEqual({ pageId: '900' });
+		const [, review, confirm] = vi.mocked(PublishReviewModal).mock.calls[0];
+		expect(review).toMatchObject({ overwrite, files: [{ path: 'Team/Plan.md' }] });
+		expect(publish).not.toHaveBeenCalled();
+		confirm();
+		expect(publish).toHaveBeenCalledWith(
+			[expect.objectContaining({ path: 'Team/Plan.md' })], expect.objectContaining({ id: 'target' }),
+			expect.any(AbortSignal), { overwrite: { pageId: '900', version: 7 } },
+		);
+	});
+
+	it('does not open a review for a rejected page or a closed dialog', async () => {
+		const submit = await openOverwrite();
+		const inspect = vi.spyOn(Publisher.prototype, 'inspectOverwrite').mockRejectedValueOnce(new Error('no parent'));
+		await expect(submit('900', new AbortController().signal)).rejects.toThrow('no parent');
+
+		inspect.mockResolvedValueOnce({ pageId: '900', version: 1, currentTitle: 'a', newTitle: 'a', pageUrl: '' });
+		await submit('900', AbortSignal.abort());
+		expect(PublishReviewModal).not.toHaveBeenCalled();
+	});
 });

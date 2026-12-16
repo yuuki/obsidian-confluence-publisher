@@ -100,6 +100,8 @@ export interface PageLookup {
 export interface PublishRepository extends PageLookup {
   createPage(spaceKey: string, parentId: string, title: string, body: string, signal: AbortSignal): Promise<ResolvedPage>;
   setPageOwnership(pageId: string, ownership: PageOwnership, signal: AbortSignal): Promise<void>;
+  /** Removes only the ownership property. The page itself is left unchanged. */
+  deletePageOwnership(pageId: string, signal: AbortSignal): Promise<void>;
   deletePage(pageId: string, signal: AbortSignal): Promise<void>;
   updatePage(pageId: string, title: string, body: string, currentVersion: number, signal: AbortSignal): Promise<void>;
   putAttachment(pageId: string, filename: string, data: ArrayBuffer, mimeType: string, signal: AbortSignal): Promise<'created' | 'updated'>;

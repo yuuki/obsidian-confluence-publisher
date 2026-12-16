@@ -32,6 +32,7 @@ src/domain/             src/converter/
   settings.ts            storage-renderer.ts
   publication-metadata.ts attachment-name.ts
   publication-planner.ts
+  overwrite-target.ts
   validation.ts
         |              |
         +-------+------+
@@ -51,6 +52,8 @@ src/obsidian/note-repository.ts Vault reads, frontmatter parsing/writes, link re
 `src/domain/publication.ts` owns destination snapshots, destination-scoped publication records, page ownership, candidates, plans, and repository ports. `publication-metadata.ts` reads/writes `confluence-publications` and migrates validated legacy keys. `publication-planner.ts` validates every local candidate before remote writes, then resolves pages by verified location and ownership. `settings.ts` migrates persisted settings without sharing or mutating defaults. `validation.ts` enforces Markdown inputs and complete destinations at command boundaries.
 
 A page is plugin-owned only when the Confluence content property `obsidian-confluence-publisher` contains schema version 1, the selected destination ID, and the vault source path. Location and ownership must both match before an update. Legacy frontmatter may claim an unowned page only after its explicit page ID, space, and direct parent are validated. An unowned same-title page is never adopted.
+
+`src/domain/overwrite-target.ts` is the single exception: the overwrite command claims one page that the user named by URL or ID and confirmed in review. `planOverwrite` runs twice, in `Publisher.inspectOverwrite` for the review and again in `publish` with the reviewed version, and refuses other spaces, top-level pages, pages owned by another note or destination, and taken titles. `Publisher` also refuses pages recorded in another note, including legacy records. Immediately before the update it requires the reviewed version, location, and ownership again, so do not replace this with the freshly read version. Until the body is replaced, any failure or cancellation releases a claim made by this run. The page keeps its parent: the record stores it as `parent-page-id` next to `destination-parent-page-id`, so later publishes use the same path as preserved child pages. Never reach this path from a title match.
 
 ### Converter
 
@@ -80,7 +83,7 @@ Partial publishes load destination-matching publication records from the vault s
 
 ### Obsidian and UI adapters
 
-`src/obsidian/note-repository.ts` parses YAML, supplies vault-wide destination publication records, resolves Obsidian links, reads image bytes, and writes destination-scoped frontmatter. `src/main.ts` wires the plugin, transport, repository, and Publisher. It allows only one active publish, validates inputs before review, and scopes the update command to the destination selected first. All three commands pass a snapshot of note paths and destination to `src/ui/publish-review-modal.ts` before any publish request. Use one `ObsidianNoteRepository` instance from review through publication. It checks vault file identity and a digest of the reviewed note during preflight and before frontmatter writes. Keep the selection modal open until confirmation so Back preserves filters and selections. `src/ui/note-selection.ts` deduplicates Markdown candidates and excludes self-links from child pages. A `metadata-write` failure means the remote update succeeded but local recording failed. The progress dialog counts completed content operations, preserves partial progress on cancellation, and links only to the page URL emitted after a successful frontmatter write. Removing a destination requires confirmation because its ID links notes to page ownership.
+`src/obsidian/note-repository.ts` parses YAML, supplies vault-wide destination publication records, resolves Obsidian links, reads image bytes, and writes destination-scoped frontmatter. `src/main.ts` wires the plugin, transport, repository, and Publisher. It allows only one active publish, validates inputs before review, and scopes the update command to the destination selected first. All commands pass a snapshot of note paths and destination to `src/ui/publish-review-modal.ts` before any publish request. Use one `ObsidianNoteRepository` instance from review through publication. It checks vault file identity and a digest of the reviewed note during preflight and before frontmatter writes. Keep the selection or overwrite-target modal open until confirmation so Back preserves its input. `src/ui/note-selection.ts` deduplicates Markdown candidates and excludes self-links from child pages. A `metadata-write` failure means the remote update succeeded but local recording failed. The progress dialog counts completed content operations, preserves partial progress on cancellation, and links only to the page URL emitted after a successful frontmatter write. Removing a destination requires confirmation because its ID links notes to page ownership.
 
 ## Testing and change rules
 

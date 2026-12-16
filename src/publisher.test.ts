@@ -144,6 +144,35 @@ describe('Publisher', () => {
 		);
 	});
 
+	it('rejects a child published elsewhere before creating the main page', async () => {
+		const remote = fakeRepository();
+		vi.mocked(remote.getPage).mockResolvedValue(verifiedPublishedPage('child.md', 'Child', { parentPageId: 'other' }));
+		const deps = dependencies(remote);
+		const read = vi.mocked(deps.notes.read).getMockImplementation()!;
+		vi.mocked(deps.notes.read).mockImplementation(async (ref) => {
+			const note = await read(ref);
+			return ref.path !== 'child.md' ? note : { ...note, frontmatter: {
+				title: 'Child',
+				'confluence-publications': { 'dest-1': {
+					'base-url': 'https://example.test/confluence', 'space-key': 'DOC',
+					'parent-page-id': 'other', 'destination-parent-page-id': 'parent-1',
+					'page-id': 'page-3', 'page-url': 'https://example.test/confluence/x',
+				} },
+			} };
+		});
+
+		const events = await collect(new Publisher(deps).publish(
+			[file('main.md'), file('child.md')], destination(), signal(),
+			{ mainPath: 'main.md', outgoingChildPaths: new Set(['child.md']) },
+		));
+
+		expect(remote.createPage).not.toHaveBeenCalled();
+		expect(events).toContainEqual(expect.objectContaining({
+			type: 'failed', title: 'child.md', error: expect.stringContaining('another parent page'),
+		}));
+		expect(events[events.length - 1]).toEqual({ type: 'complete', succeeded: 0, failed: 2 });
+	});
+
 	it('performs no remote calls when image preflight fails', async () => {
 		const remote = fakeRepository();
 		const deps = dependencies(remote);
@@ -553,6 +582,218 @@ it.each([
 	expect(mimeTypeForPath(path)).toBe(expected);
 });
 
+describe('Publisher overwrite', () => {
+	const reference = { pageId: '900' };
+	const manual = (override: Partial<ResolvedPage> = {}): ResolvedPage => ({
+		id: '900', title: 'Written by hand', spaceKey: 'DOC', parentPageId: 'other-parent',
+		version: 7, webui: '/display/DOC/Written+by+hand', ownership: null, ...override,
+	});
+	function remoteWith(page: ResolvedPage) {
+		const remote = fakeRepository();
+		vi.mocked(remote.getPage).mockImplementation(async (id) => id === page.id ? { ...page } : null);
+		vi.mocked(remote.setPageOwnership).mockImplementation(async (_id, ownership) => { page.ownership = ownership; });
+		vi.mocked(remote.deletePageOwnership).mockImplementation(async () => { page.ownership = null; });
+		return remote;
+	}
+
+	it('inspects the page without any remote write', async () => {
+		const remote = remoteWith(manual());
+
+		const review = await new Publisher(dependencies(remote))
+			.inspectOverwrite(file('first.md'), destination(), reference, signal());
+
+		expect(review).toEqual({
+			pageId: '900', version: 7, currentTitle: 'Written by hand', newTitle: 'First',
+			pageUrl: 'https://example.test/confluence/display/DOC/Written+by+hand',
+		});
+		for (const write of [remote.createPage, remote.setPageOwnership, remote.updatePage, remote.putAttachment]) {
+			expect(write).not.toHaveBeenCalled();
+		}
+	});
+
+	it('claims the reviewed page, replaces it, and records its own parent', async () => {
+		const remote = remoteWith(manual());
+		const deps = dependencies(remote);
+
+		const events = await collect(new Publisher(deps).publish(
+			[file('first.md')], destination(), signal(), { overwrite: { pageId: '900', version: 7 } },
+		));
+
+		expect(remote.createPage).not.toHaveBeenCalled();
+		expect(remote.setPageOwnership).toHaveBeenCalledWith(
+			'900', { schemaVersion: 1, destinationId: 'dest-1', sourcePath: 'first.md' }, expect.any(AbortSignal),
+		);
+		expect(remote.updatePage).toHaveBeenCalledWith('900', 'First', expect.any(String), 7, expect.any(AbortSignal));
+		expect(vi.mocked(remote.setPageOwnership).mock.invocationCallOrder[0])
+			.toBeLessThan(vi.mocked(remote.updatePage).mock.invocationCallOrder[0]);
+		expect(deps.notes.writePublication).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+			pageId: '900', parentPageId: 'other-parent', destinationParentPageId: 'parent-1',
+		}));
+		expect(events[events.length - 1]).toEqual({ type: 'complete', succeeded: 1, failed: 0 });
+	});
+
+	it('lets a normal publish update the page afterwards', async () => {
+		const remote = remoteWith(manual({
+			ownership: { schemaVersion: 1, destinationId: 'dest-1', sourcePath: 'first.md' },
+		}));
+		const deps = dependencies(remote);
+		vi.mocked(deps.notes.read).mockResolvedValue({
+			path: 'first.md', basename: 'first', raw: 'body', body: 'body',
+			frontmatter: {
+				'confluence-publications': { 'dest-1': {
+					'base-url': 'https://example.test/confluence', 'space-key': 'DOC',
+					'parent-page-id': 'other-parent', 'destination-parent-page-id': 'parent-1',
+					'page-id': '900', 'page-url': 'https://example.test/confluence/x',
+				} },
+			},
+		});
+
+		const events = await collect(new Publisher(deps).publish([file('first.md')], destination(), signal()));
+
+		expect(remote.createPage).not.toHaveBeenCalled();
+		expect(remote.setPageOwnership).not.toHaveBeenCalled();
+		expect(remote.updatePage).toHaveBeenCalledWith('900', 'first', expect.any(String), 7, expect.any(AbortSignal));
+		expect(events[events.length - 1]).toEqual({ type: 'complete', succeeded: 1, failed: 0 });
+	});
+
+	it.each([
+		['the page changed after review', [file('first.md')], 6, 'edited after you reviewed'],
+		['several notes are selected', [file('first.md'), file('second.md')], 7, 'exactly one note'],
+	])('writes nothing when %s', async (_case, files, version, message) => {
+		const remote = remoteWith(manual());
+
+		const events = await collect(new Publisher(dependencies(remote)).publish(
+			files, destination(), signal(), { overwrite: { pageId: '900', version } },
+		));
+
+		expect(remote.setPageOwnership).not.toHaveBeenCalled();
+		expect(remote.updatePage).not.toHaveBeenCalled();
+		expect(events).toContainEqual(expect.objectContaining({
+			type: 'failed', phase: 'preflight', error: expect.stringContaining(message),
+		}));
+		expect(events[events.length - 1]).toEqual({ type: 'complete', succeeded: 0, failed: files.length });
+	});
+
+	const overwriteFirst = (remote: PublishRepository, deps = dependencies(remote), abort = signal()) =>
+		collect(new Publisher(deps).publish(
+			[file('first.md')], destination(), abort, { overwrite: { pageId: '900', version: 7 } },
+		));
+
+	it.each([
+		['edited', (page: ResolvedPage) => { page.version = 8; }],
+		['moved', (page: ResolvedPage) => { page.parentPageId = 'elsewhere'; }],
+	])('keeps the body and releases the claim when the page is %s during uploads', async (_case, change) => {
+		const page = manual();
+		const remote = remoteWith(page);
+		vi.mocked(remote.putAttachment).mockImplementation(async () => { change(page); return 'created'; });
+		const deps = dependencies(remote);
+
+		const events = await overwriteFirst(remote, deps);
+
+		expect(remote.updatePage).not.toHaveBeenCalled();
+		expect(page.ownership).toBeNull();
+		expect(deps.notes.writePublication).not.toHaveBeenCalled();
+		expect(events).toContainEqual(expect.objectContaining({
+			type: 'failed', phase: 'content-update', error: expect.stringContaining('edited or moved while publishing'),
+		}));
+	});
+
+	it.each(['putAttachment', 'updatePage'] as const)('releases the claim when %s fails', async (method) => {
+		const page = manual();
+		const remote = remoteWith(page);
+		vi.mocked(remote[method]).mockRejectedValue(new Error('server failed'));
+
+		const events = await overwriteFirst(remote);
+
+		expect(page.ownership).toBeNull();
+		expect(events[events.length - 1]).toEqual({ type: 'complete', succeeded: 0, failed: 1 });
+	});
+
+	it('releases a claim that was applied although its request failed', async () => {
+		const page = manual();
+		const remote = remoteWith(page);
+		vi.mocked(remote.setPageOwnership).mockImplementation(async (_id, ownership) => {
+			page.ownership = ownership;
+			throw new Error('timed out');
+		});
+
+		await overwriteFirst(remote);
+
+		expect(page.ownership).toBeNull();
+		expect(remote.updatePage).not.toHaveBeenCalled();
+	});
+
+	it('releases the claim on cancellation with a separate signal', async () => {
+		const page = manual();
+		const remote = remoteWith(page);
+		const controller = new AbortController();
+		vi.mocked(remote.putAttachment).mockImplementation(async () => { controller.abort(); return 'created'; });
+
+		const events = await overwriteFirst(remote, dependencies(remote), controller.signal);
+
+		expect(page.ownership).toBeNull();
+		expect(vi.mocked(remote.deletePageOwnership).mock.calls[0][1]).not.toBe(controller.signal);
+		expect(events[events.length - 1]).toEqual({ type: 'cancelled', succeeded: 0, failed: 0 });
+	});
+
+	it('reports a claim that could not be released', async () => {
+		const remote = remoteWith(manual());
+		vi.mocked(remote.updatePage).mockRejectedValue(new Error('server failed'));
+		vi.mocked(remote.deletePageOwnership).mockRejectedValue(new Error('forbidden'));
+
+		const events = await overwriteFirst(remote);
+
+		expect(events).toContainEqual(expect.objectContaining({
+			type: 'failed', error: expect.stringMatching(/server failed.*still marked as managed.*forbidden/),
+		}));
+	});
+
+	it('keeps ownership that existed before this run when the update fails', async () => {
+		const page = manual({ ownership: { schemaVersion: 1, destinationId: 'dest-1', sourcePath: 'first.md' } });
+		const remote = remoteWith(page);
+		vi.mocked(remote.updatePage).mockRejectedValue(new Error('server failed'));
+
+		await overwriteFirst(remote);
+
+		expect(remote.deletePageOwnership).not.toHaveBeenCalled();
+	});
+
+	it('keeps the claim when only the local record fails, because the body was replaced', async () => {
+		const page = manual();
+		const remote = remoteWith(page);
+		const deps = dependencies(remote);
+		vi.mocked(deps.notes.writePublication).mockRejectedValue(new Error('disk full'));
+
+		const events = await overwriteFirst(remote, deps);
+
+		expect(page.ownership).not.toBeNull();
+		expect(events).toContainEqual(expect.objectContaining({ type: 'failed', phase: 'metadata-write' }));
+	});
+
+	it('refuses a page recorded in another note', async () => {
+		const remote = remoteWith(manual());
+		const deps = dependencies(remote);
+		vi.mocked(deps.notes.findNotesForPage).mockResolvedValue(['first.md', 'legacy.md']);
+
+		await expect(new Publisher(deps).inspectOverwrite(file('first.md'), destination(), reference, signal()))
+			.rejects.toThrow('already recorded in the note "legacy.md"');
+		await overwriteFirst(remote, deps);
+		expect(remote.setPageOwnership).not.toHaveBeenCalled();
+	});
+
+	it('never deletes the existing page when it cannot be claimed', async () => {
+		const remote = remoteWith(manual());
+		vi.mocked(remote.setPageOwnership).mockRejectedValue(new Error('forbidden'));
+
+		await collect(new Publisher(dependencies(remote)).publish(
+			[file('first.md')], destination(), signal(), { overwrite: { pageId: '900', version: 7 } },
+		));
+
+		expect(remote.deletePage).not.toHaveBeenCalled();
+		expect(remote.updatePage).not.toHaveBeenCalled();
+	});
+});
+
 function file(path: string): NoteFileRef {
 	const basename = path.slice(0, path.lastIndexOf('.'));
 	return { path, basename, extension: 'md' };
@@ -593,6 +834,7 @@ function dependencies(remote: PublishRepository, options: DependencyOptions = {}
 					: entry.title,
 			})),
 		),
+		findNotesForPage: vi.fn(async () => []),
 		resolveLink: vi.fn((target: string) => {
 			if (target === 'third') return 'third.md';
 			if (target === 'note') return 'note.md';
@@ -688,6 +930,7 @@ function fakeRepository(options: FakeOptions = {}): PublishRepository & Record<s
 			if (title === options.ownershipFailureFor) throw new Error('ownership failed');
 			void ownership;
 		}),
+		deletePageOwnership: vi.fn(async () => undefined),
 		deletePage: vi.fn(async (pageId: string) => {
 			if (pageId === options.deleteFailureFor) throw new Error('delete failed');
 			pages.delete(pageId);

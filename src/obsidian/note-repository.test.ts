@@ -109,6 +109,23 @@ it('selects the configured title and filters publications by the complete destin
 		.resolves.toEqual([]);
 });
 
+it('lists a page kept under another parent of the same destination', async () => {
+	const file = { path: 'note.md', basename: 'note', extension: 'md' } as TFile;
+	const raw = `---\n${JSON.stringify({ 'confluence-publications': { 'dest-1': {
+		'base-url': 'https://example.test/confluence', 'space-key': 'DOC',
+		'parent-page-id': 'other-parent', 'destination-parent-page-id': 'parent-1',
+		'page-id': 'page-1', 'page-url': 'https://example.test/confluence/pages/1',
+	} } })}\n---\nbody`;
+	const repository = new ObsidianNoteRepository({ vault: {
+		getMarkdownFiles: () => [file], getAbstractFileByPath: () => file, cachedRead: async () => raw,
+	} } as unknown as App);
+
+	await expect(repository.listPublished({
+		destinationId: 'dest-1', baseUrl: 'https://example.test/confluence',
+		spaceKey: 'DOC', parentPageId: 'parent-1',
+	}, 'filename')).resolves.toHaveLength(1);
+});
+
 it('skips only notes whose frontmatter cannot be parsed while listing publications', async () => {
 	const valid = { path: 'valid.md', basename: 'valid', extension: 'md' } as TFile;
 	const invalid = { path: 'bad.md', basename: 'bad', extension: 'md' } as TFile;
@@ -219,4 +236,28 @@ describe('reviewed notes', () => {
 		vault.raw += ' edited';
 		await expect(repository.writePublication(ref, record)).rejects.toThrow('changed or moved');
 	});
+});
+
+it('finds notes that record a page, including unmigrated legacy records', async () => {
+	const page = (id: string) => ({ 'confluence-publications': { 'dest-1': {
+		'base-url': 'https://example.test/confluence', 'space-key': 'DOC', 'parent-page-id': 'p',
+		'page-id': id, 'page-url': 'https://example.test/confluence/x',
+	} } });
+	const sources: Record<string, unknown> = {
+		'record.md': page('900'),
+		'other-page.md': page('901'),
+		'legacy.md': { 'confluence-page-id': '900' },
+		'legacy-other-site.md': { 'confluence-page-id': '900', 'confluence-url': 'https://other.test/x' },
+		'migrated.md': { ...page('901'), 'confluence-page-id': '900' },
+	};
+	const files = Object.keys(sources).map(path => ({ path, basename: path, extension: 'md' }) as TFile);
+	const repository = new ObsidianNoteRepository({ vault: {
+		getMarkdownFiles: () => files,
+		getAbstractFileByPath: (path: string) => files.find(file => file.path === path),
+		cachedRead: async (file: TFile) => `---\n${JSON.stringify(sources[file.path])}\n---\nbody`,
+	} } as unknown as App);
+
+	await expect(repository.findNotesForPage('900', {
+		destinationId: 'dest-1', baseUrl: 'https://example.test/confluence', spaceKey: 'DOC', parentPageId: 'p',
+	})).resolves.toEqual(['record.md', 'legacy.md']);
 });

@@ -6,6 +6,7 @@ Publish Obsidian notes to **Confluence Cloud** and **Confluence Server / Data Ce
 
 - **Safe multi-destination publishing** — Each destination has a stable identity, and every note keeps an independent publication record for each destination.
 - **Ownership-aware updates** — Published pages carry an `obsidian-confluence-publisher` content property. A manually created page with the same title is never claimed or overwritten automatically.
+- **Explicit overwrite** — Replace one existing page, including one written by hand, after naming it by URL or ID and reviewing it.
 - **Wikilink resolution** — Links to notes already published to the selected destination remain Confluence page links even during a single-note publish.
 - **Storage Format conversion** — Markdown is parsed as tokens before rendering headings, tables, code, callouts, task lists, wikilinks, and embeds to Confluence Storage Format.
 - **Reliable image updates** — Vault paths produce collision-resistant attachment names, and referenced attachments are created or updated on every publish.
@@ -98,21 +99,44 @@ The scope for each v2 endpoint follows Atlassian's v2 reference. The v1 attachme
 
 ## Usage
 
-The Command Palette provides three commands:
+The Command Palette provides four commands:
 
 | Command | Description |
 |---|---|
 | **Publish selected notes to Confluence** | Select Markdown notes from the current note, outgoing links, or backlinks, then choose a destination. When the current note and outgoing links are selected, the outgoing links can be published as child pages of the current note. |
 | **Publish current note to Confluence** | Publish the active Markdown note to a selected destination. The command is unavailable for non-Markdown files. |
+| **Overwrite existing Confluence page with current note** | Replace one page you name by URL or page ID with the active note. See [Overwrite an existing page](#overwrite-an-existing-page). |
 | **Update already published notes** | Choose a destination first, then update only notes recorded for that destination. Notes with validated legacy metadata are also migration candidates. |
 
 In **Publish selected notes**, filter by name or path. Section checkboxes affect matching notes in that section. Filtering or collapsing a section keeps your selections and shows how many are hidden. Choose **Review** to continue.
 
-All three commands show a final review, even with a single destination. If several destinations are available, search by label, space key, or parent page ID. Check the site, space, parent page ID, note paths, and any selected child pages before choosing **Publish**. Existing child pages show their saved parent ID when they will keep that parent. Use **Back** to edit a selection without losing the filter.
+All commands show a final review, even with a single destination. If several destinations are available, search by label, space key, or parent page ID. Check the site, space, parent page ID, note paths, and any selected child pages before choosing **Publish**. Existing child pages show their saved parent ID when they will keep that parent. Use **Back** to edit a selection without losing the filter.
 
 Review reads the selected notes locally. If a note is moved, replaced, or edited while you review, the plugin stops at preflight. Start the command again to review the latest version.
 
 Only one publish can run at a time. **Cancel** stops new network work and waits for the current request to finish canceling. Completed changes are kept. The results dialog links to successfully published pages and brings the first error into view if any occurred. If Confluence accepted an update but the local publication record could not be saved, the results count the page as published and flag the unsaved record separately.
+
+### Overwrite an existing page
+
+Use this to take over a page that was written by hand or by another tool.
+
+1. Run **Overwrite existing Confluence page with current note** and choose a destination in the same space as the page. The page may be under any parent.
+2. Enter the page URL or the numeric page ID. Short links (`/x/...`) are not supported.
+3. Review the page title, ID, and version, then choose **Overwrite page**.
+
+The note replaces the whole page body, and the page is renamed if the note title differs. The page keeps its ID, parent, child pages, page comments, and existing attachments, and the previous body stays in the Confluence page history. Content that exists only in Confluence, such as macros, is not merged, and inline comments lose the text they were attached to.
+
+Afterwards the note manages the page, so the other publish commands update it in place under its current parent. A note whose page is under a different parent cannot also be published with the child-page option; the plugin reports this before creating any page.
+
+If the overwrite fails or is canceled before the body is replaced, the plugin removes the ownership property it added. Images uploaded by then remain as page attachments.
+
+The plugin leaves the page body unchanged if:
+
+- the page was edited or moved after you reviewed it, including while images are uploading
+- it is in another space, or has no parent page (such as a space home page)
+- another note or destination already manages it, or another note in the vault records it
+- the note is already published to a different page that still exists at that destination
+- another page in the space already uses the note title
 
 ### Publication frontmatter
 
@@ -134,7 +158,7 @@ Legacy `confluence-page-id` and `confluence-url` fields remain readable. They ar
 
 ## Safety model
 
-Before creating or changing pages, the plugin validates all selected notes, titles, page IDs, images, destination snapshots, and existing page ownership. Published pages receive the `obsidian-confluence-publisher` content property containing the schema version, destination ID, and source note path. Existing pages are updated only when their location and ownership match. A human-authored page without that property, including one with the same title, is left untouched and reported as a conflict.
+Before creating or changing pages, the plugin validates all selected notes, titles, page IDs, images, destination snapshots, and existing page ownership. Published pages receive the `obsidian-confluence-publisher` content property containing the schema version, destination ID, and source note path. Existing pages are updated only when their location and ownership match. A human-authored page without that property, including one with the same title, is left untouched and reported as a conflict. The only exception is a page you name and confirm in the overwrite command.
 
 Publishing then runs in two stages:
 
