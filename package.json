@@ -1,6 +1,6 @@
 {
   "name": "obsidian-confluence-publisher",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Publish Obsidian notes to Confluence Cloud and Server/DC",
   "license": "MIT",
   "repository": {
