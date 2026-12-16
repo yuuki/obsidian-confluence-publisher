@@ -1160,14 +1160,9 @@ async function planOverwrite(input) {
     throw new Error(`This note is already published to page ${savedPageId2} at this destination. Overwriting another page would leave that page unmanaged.`);
   }
   signal.throwIfAborted();
-  const sameTitle = await repository.findPagesByTitle(snapshot.spaceKey, note.title, signal);
-  signal.throwIfAborted();
-  if (sameTitle.some((candidate) => candidate.id !== page.id)) {
-    throw new Error(`Another page in space ${snapshot.spaceKey} is already titled "${note.title}". Change the note title first.`);
-  }
   const planned = {
     note,
-    title: note.title,
+    title: page.title,
     ...page.parentPageId === snapshot.parentPageId ? {} : { parentPageId: page.parentPageId },
     pageId: page.id,
     operation: "update",
@@ -1728,15 +1723,14 @@ var PublishReviewModal = class extends import_obsidian6.Modal {
     cancel.focus();
   }
   renderOverwrite(target, overwrite) {
-    const { currentTitle, newTitle, pageId, pageUrl: pageUrl2, version } = overwrite;
+    const { title, pageId, pageUrl: pageUrl2, version } = overwrite;
     const page = target.createDiv();
     page.style.marginTop = "12px";
     page.appendText("Page to overwrite: ");
-    page.createEl("a", { text: currentTitle, href: pageUrl2 });
+    page.createEl("a", { text: title, href: pageUrl2 });
     page.appendText(` (ID ${pageId}, version ${version})`);
-    if (newTitle !== currentTitle) target.createDiv({ text: `The page will be renamed to "${newTitle}".` });
     const warning = target.createDiv({
-      text: "The note below replaces the entire page body. The current body stays available in the Confluence page history."
+      text: "The note below replaces the entire page body. The page title is kept, and the current body stays available in the Confluence page history."
     });
     warning.style.color = "var(--text-error)";
   }
@@ -4524,8 +4518,7 @@ var Publisher = class {
     return {
       pageId: page.id,
       version: page.version,
-      currentTitle: page.title,
-      newTitle: note.title,
+      title: page.title,
       pageUrl: pageUrl(baseUrl, page.id, page.webui)
     };
   }
@@ -4770,7 +4763,7 @@ var Publisher = class {
           if (overwrite !== void 0) assertStillReviewed(current, overwrite, item.planned, plan.snapshot);
           signal.throwIfAborted();
           const { note } = item.planned;
-          const title = overwrite !== void 0 ? note.title : publicationTitle(note, current);
+          const title = overwrite !== void 0 ? current.title : publicationTitle(note, current);
           await this.dependencies.repository.updatePage(
             item.pageId,
             title,
@@ -4790,8 +4783,9 @@ var Publisher = class {
               item.pageId,
               current.title === title ? (_e = current.webui) != null ? _e : item.webui : null
             ),
-            // After a rename in Confluence, keep the old value so the rename stays detectable.
-            pageTitle: title === note.title ? title : (_f = note.publication) == null ? void 0 : _f.pageTitle
+            // For a kept Confluence title, keep the old value so the rename stays detectable.
+            // An overwrite drops it: a stale value could match and rename the page next time.
+            pageTitle: title === note.title ? title : overwrite !== void 0 ? void 0 : (_f = note.publication) == null ? void 0 : _f.pageTitle
           };
           try {
             await this.dependencies.notes.writePublication(item.file, record);

@@ -122,7 +122,7 @@ A new page takes the note title. After that you can rename the page in Confluenc
 
 If the title was not changed in Confluence, changing the note title renames the page on the next publish. If both changed, the Confluence title wins. To let the note control the title again, rename the page in Confluence to match the note title and publish once.
 
-The plugin detects a rename by comparing the page with `page-title`, the last title it set. Pages published before this was recorded keep their current Confluence title until it matches the note title at a publish. Overwriting a page always applies the note title shown in the review.
+The plugin detects a rename by comparing the page with `page-title`, the last title it set. Pages published before this was recorded keep their current Confluence title until it matches the note title at a publish. Overwriting a page keeps its title in the same way.
 
 ### Overwrite an existing page
 
@@ -132,7 +132,7 @@ Use this to take over a page that was written by hand or by another tool.
 2. Enter the page URL or the numeric page ID. Short links (`/x/...`) are not supported.
 3. Review the page title, ID, and version, then choose **Overwrite page**.
 
-The note replaces the whole page body, and the page is renamed if the note title differs. The page keeps its ID, parent, child pages, page comments, and existing attachments, and the previous body stays in the Confluence page history. Content that exists only in Confluence, such as macros, is not merged, and inline comments lose the text they were attached to.
+The note replaces the whole page body. The page keeps its title, ID, parent, child pages, page comments, and existing attachments, and the previous body stays in the Confluence page history. Content that exists only in Confluence, such as macros, is not merged, and inline comments lose the text they were attached to.
 
 Afterwards the note manages the page, so the other publish commands update it in place under its current parent. A note whose page is under a different parent cannot also be published with the child-page option; the plugin reports this before creating any page.
 
@@ -144,7 +144,6 @@ The plugin leaves the page body unchanged if:
 - it is in another space, or has no parent page (such as a space home page)
 - another note or destination already manages it, or another note in the vault records it
 - the note is already published to a different page that still exists at that destination
-- another page in the space already uses the note title
 
 ### Publication frontmatter
 

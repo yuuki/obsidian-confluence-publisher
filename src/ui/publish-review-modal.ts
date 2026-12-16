@@ -66,15 +66,14 @@ export class PublishReviewModal extends Modal {
 	}
 
 	private renderOverwrite(target: HTMLElement, overwrite: OverwriteReview): void {
-		const { currentTitle, newTitle, pageId, pageUrl, version } = overwrite;
+		const { title, pageId, pageUrl, version } = overwrite;
 		const page = target.createDiv();
 		page.style.marginTop = '12px';
 		page.appendText('Page to overwrite: ');
-		page.createEl('a', { text: currentTitle, href: pageUrl });
+		page.createEl('a', { text: title, href: pageUrl });
 		page.appendText(` (ID ${pageId}, version ${version})`);
-		if (newTitle !== currentTitle) target.createDiv({ text: `The page will be renamed to "${newTitle}".` });
 		const warning = target.createDiv({
-			text: 'The note below replaces the entire page body. The current body stays available in the Confluence page history.',
+			text: 'The note below replaces the entire page body. The page title is kept, and the current body stays available in the Confluence page history.',
 		});
 		warning.style.color = 'var(--text-error)';
 	}

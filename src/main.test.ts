@@ -95,7 +95,7 @@ describe('overwrite review', () => {
 
 	it('publishes only the reviewed page and version after confirmation', async () => {
 		const submit = await openOverwrite();
-		const overwrite = { pageId: '900', version: 7, currentTitle: 'Old', newTitle: 'Plan', pageUrl: 'https://example.test/x' };
+		const overwrite = { pageId: '900', version: 7, title: 'Old', pageUrl: 'https://example.test/x' };
 		const inspect = vi.spyOn(Publisher.prototype, 'inspectOverwrite').mockResolvedValue(overwrite);
 		const publish = vi.spyOn(Publisher.prototype, 'publish').mockImplementation(async function* () {});
 		publish.mockClear();
@@ -118,7 +118,7 @@ describe('overwrite review', () => {
 		const inspect = vi.spyOn(Publisher.prototype, 'inspectOverwrite').mockRejectedValueOnce(new Error('no parent'));
 		await expect(submit('900', new AbortController().signal)).rejects.toThrow('no parent');
 
-		inspect.mockResolvedValueOnce({ pageId: '900', version: 1, currentTitle: 'a', newTitle: 'a', pageUrl: '' });
+		inspect.mockResolvedValueOnce({ pageId: '900', version: 1, title: 'a', pageUrl: '' });
 		await submit('900', AbortSignal.abort());
 		expect(PublishReviewModal).not.toHaveBeenCalled();
 	});
