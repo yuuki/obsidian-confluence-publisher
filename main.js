@@ -41,6 +41,434 @@ var import_obsidian6 = require("obsidian");
 var import_crypto = require("crypto");
 var import_obsidian = require("obsidian");
 
+// src/domain/connection.ts
+var ATLASSIAN_API_GATEWAY = "https://api.atlassian.com";
+var ATLASSIAN_API_GATEWAY_HOST = new URL(ATLASSIAN_API_GATEWAY).hostname;
+function siteBaseUrl(settings) {
+  const url = effectiveBaseUrl(settings);
+  if (settings.deployment === "cloud" && hostnameOf(url) === ATLASSIAN_API_GATEWAY_HOST) {
+    throw new Error(
+      "Use your site URL (https://<site>.atlassian.net) as the Confluence URL, not the api.atlassian.com gateway URL."
+    );
+  }
+  return url;
+}
+function cloudSiteOrigin(settings) {
+  try {
+    return new URL(siteBaseUrl(settings)).origin;
+  } catch (e) {
+    return "";
+  }
+}
+function apiBaseUrl(settings) {
+  const site = siteBaseUrl(settings);
+  if (settings.deployment !== "cloud" || settings.cloudTokenType !== "scoped") return site;
+  const cloudId = settings.cloudId.trim();
+  if (cloudId.length === 0) {
+    throw new Error("Please set the Cloud ID in settings to use a scoped API token.");
+  }
+  if (!isValidCloudId(cloudId)) {
+    throw new Error("Cloud ID may contain only letters, digits, and hyphens.");
+  }
+  const origin = cloudSiteOrigin(settings);
+  if (settings.cloudIdSite !== origin) {
+    throw new Error(
+      `The Cloud ID was set for ${settings.cloudIdSite || "another site"}, not ${origin || "the configured URL"}. Press Detect or re-enter the Cloud ID.`
+    );
+  }
+  return `${ATLASSIAN_API_GATEWAY}/ex/confluence/${cloudId}/wiki`;
+}
+function hostnameOf(value) {
+  try {
+    return new URL(value).hostname.toLowerCase();
+  } catch (e) {
+    return "";
+  }
+}
+function isValidCloudId(value) {
+  return /^[A-Za-z0-9-]+$/.test(value);
+}
+function effectiveBaseUrl(settings) {
+  const trimmed = settings.confluenceUrl.trim().replace(/\/+$/, "");
+  if (settings.deployment !== "cloud") return trimmed;
+  let url;
+  try {
+    url = new URL(trimmed);
+  } catch (e) {
+    return trimmed;
+  }
+  if (url.username || url.password || url.search || url.hash || url.origin === "null") return trimmed;
+  return `${url.origin}/wiki`;
+}
+function authorizationHeader(settings) {
+  if (settings.deployment === "cloud") {
+    const email = settings.cloudEmail.trim();
+    const apiToken = settings.cloudApiToken.trim();
+    if (email.length === 0 || apiToken.length === 0) {
+      throw new Error("Please set your Atlassian account email and API token in settings.");
+    }
+    return basic(email, apiToken);
+  }
+  if (settings.authType === "pat") {
+    if (settings.token.length === 0) {
+      throw new Error("Please set your Personal Access Token in settings.");
+    }
+    return `Bearer ${settings.token}`;
+  }
+  if (settings.username.length === 0 || settings.password.length === 0) {
+    throw new Error("Please set username and password in settings.");
+  }
+  return basic(settings.username, settings.password);
+}
+function basic(username, password) {
+  return `Basic ${Buffer.from(`${username}:${password}`).toString("base64")}`;
+}
+
+// src/confluence/transport.ts
+var nodeHttp = __toESM(require("http"));
+var nodeHttps = __toESM(require("https"));
+var TransportError = class extends Error {
+  constructor(code, message, status = null) {
+    super(message);
+    this.code = code;
+    this.status = status;
+    this.name = "TransportError";
+  }
+};
+var DEFAULT_TIMEOUT_MS = 3e4;
+var DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
+function validateConfluenceBaseUrl(value) {
+  let url;
+  try {
+    url = new URL(value);
+  } catch (e) {
+    throw new TransportError("invalid-url", "Confluence URL is invalid.");
+  }
+  const loopback = url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]" || url.hostname === "::1";
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
+    throw new TransportError(
+      "invalid-url",
+      "Confluence URL must use HTTPS unless it targets loopback."
+    );
+  }
+  if (url.username || url.password || url.search || url.hash) {
+    throw new TransportError(
+      "invalid-url",
+      "Confluence URL must not contain credentials, a query, or a fragment."
+    );
+  }
+  return url;
+}
+var NodeHttpTransport = class {
+  constructor(options2) {
+    var _a, _b;
+    this.baseUrl = validateConfluenceBaseUrl(options2.baseUrl);
+    this.headers = { ...options2.headers };
+    this.timeoutMs = (_a = options2.timeoutMs) != null ? _a : DEFAULT_TIMEOUT_MS;
+    this.maxResponseBytes = (_b = options2.maxResponseBytes) != null ? _b : DEFAULT_MAX_RESPONSE_BYTES;
+    if (!Number.isSafeInteger(this.maxResponseBytes) || this.maxResponseBytes <= 0) {
+      throw new TransportError(
+        "invalid-options",
+        "Confluence response byte limit must be a positive safe integer."
+      );
+    }
+  }
+  requestJson(request) {
+    return this.request(request, true);
+  }
+  requestEmpty(request) {
+    return this.request(request, false);
+  }
+  request(request, expectJson) {
+    var _a;
+    if ((_a = request.signal) == null ? void 0 : _a.aborted) {
+      return Promise.reject(new TransportError("aborted", "Confluence request was cancelled."));
+    }
+    let url;
+    try {
+      url = joinRequestUrl(this.baseUrl, request.path);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    const transport = url.protocol === "https:" ? nodeHttps : nodeHttp;
+    const headers = { ...this.headers, ...request.headers };
+    if (request.body !== void 0 && !hasHeader(headers, "content-length") && !hasHeader(headers, "transfer-encoding")) {
+      headers["Content-Length"] = String(
+        typeof request.body === "string" ? Buffer.byteLength(request.body) : request.body.byteLength
+      );
+    }
+    return new Promise((resolve, reject) => {
+      var _a2;
+      let settled = false;
+      let timer;
+      const cleanup = () => {
+        var _a3;
+        if (timer !== void 0) clearTimeout(timer);
+        (_a3 = request.signal) == null ? void 0 : _a3.removeEventListener("abort", abort);
+      };
+      const succeed = (value) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(value);
+      };
+      const fail = (error) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(error);
+      };
+      const abort = () => {
+        fail(new TransportError("aborted", "Confluence request was cancelled."));
+        req.destroy();
+      };
+      const req = transport.request({
+        protocol: url.protocol,
+        hostname: unbracketHostname(url.hostname),
+        port: url.port || void 0,
+        path: `${url.pathname}${url.search}`,
+        method: request.method,
+        headers
+      }, (response) => {
+        var _a3;
+        const chunks = [];
+        const status = (_a3 = response.statusCode) != null ? _a3 : 0;
+        let receivedBytes = 0;
+        const failResponseTooLarge = () => {
+          if (settled) return;
+          fail(new TransportError(
+            "response-too-large",
+            "Confluence response exceeded the configured byte limit.",
+            status
+          ));
+          response.destroy();
+          req.destroy();
+        };
+        response.on("data", (chunk) => {
+          const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          receivedBytes += buffer.byteLength;
+          if (receivedBytes > this.maxResponseBytes) {
+            failResponseTooLarge();
+            return;
+          }
+          chunks.push(buffer);
+        });
+        response.once("aborted", () => {
+          fail(new TransportError("network", "Confluence response was interrupted."));
+        });
+        response.once("error", () => {
+          fail(new TransportError("network", "Confluence response failed."));
+        });
+        const contentLength = parseContentLength(response.headers["content-length"]);
+        if (contentLength !== null && contentLength > this.maxResponseBytes) {
+          failResponseTooLarge();
+          return;
+        }
+        response.once("end", () => {
+          var _a4;
+          if (settled) return;
+          const body = Buffer.concat(chunks).toString("utf8");
+          if (status >= 300 && status < 400) {
+            const rawLocation = safeRedirectLocation(response.headers.location, url);
+            const location = rawLocation === null ? null : sanitizeDiagnostic(rawLocation, headers);
+            fail(new TransportError(
+              "redirect",
+              location ? `Confluence redirected the request to ${location}. Check the configured URL and authentication.` : "Confluence redirected the request. Check the configured URL and authentication.",
+              status
+            ));
+            return;
+          }
+          if (status < 200 || status >= 300) {
+            fail(new TransportError(
+              "http",
+              `Confluence request failed (${status}): ${sanitizeDiagnostic(body, headers).slice(0, 300)}`,
+              status
+            ));
+            return;
+          }
+          if (!expectJson) {
+            succeed(void 0);
+            return;
+          }
+          const contentType = String((_a4 = response.headers["content-type"]) != null ? _a4 : "");
+          if (!isJsonContentType(contentType)) {
+            fail(new TransportError(
+              "content-type",
+              "Confluence returned a successful response that was not JSON.",
+              status
+            ));
+            return;
+          }
+          try {
+            succeed(JSON.parse(body));
+          } catch (e) {
+            fail(new TransportError(
+              "json",
+              "Confluence returned malformed JSON.",
+              status
+            ));
+          }
+        });
+      });
+      req.once("error", () => {
+        fail(new TransportError("network", "Confluence request failed at the network layer."));
+      });
+      (_a2 = request.signal) == null ? void 0 : _a2.addEventListener("abort", abort, { once: true });
+      timer = setTimeout(() => {
+        fail(new TransportError("timeout", "Confluence request timed out."));
+        req.destroy();
+      }, this.timeoutMs);
+      if (request.body !== void 0) req.write(request.body);
+      req.end();
+    });
+  }
+};
+function joinRequestUrl(baseUrl, path) {
+  const url = new URL(baseUrl.toString());
+  const question = path.indexOf("?");
+  const pathname = question === -1 ? path : path.slice(0, question);
+  const search = question === -1 ? "" : path.slice(question);
+  if (/%(?:2f|5c)/i.test(pathname)) {
+    throw new TransportError(
+      "invalid-url",
+      "Confluence request pathname must not contain encoded path separators."
+    );
+  }
+  const contextPath = url.pathname.replace(/\/+$/, "");
+  const requestPath = pathname.replace(/^\/+/, "");
+  url.pathname = `${contextPath}/${requestPath}` || "/";
+  url.search = search;
+  url.hash = "";
+  if (contextPath !== "" && url.pathname !== contextPath && !url.pathname.startsWith(`${contextPath}/`)) {
+    throw new TransportError(
+      "invalid-url",
+      "Confluence request path must stay within the configured context path."
+    );
+  }
+  return url;
+}
+function isJsonContentType(contentType) {
+  return /^application\/(?:[A-Za-z0-9!#$&^_.+-]+\+)?json(?:\s*;|\s*$)/i.test(contentType);
+}
+function parseContentLength(value) {
+  if (value === void 0 || !/^\d+$/.test(value)) return null;
+  const length = Number(value);
+  return Number.isSafeInteger(length) ? length : null;
+}
+function hasHeader(headers, expectedName) {
+  return Object.keys(headers).some((name) => name.toLowerCase() === expectedName);
+}
+function unbracketHostname(hostname) {
+  return hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname;
+}
+function safeRedirectLocation(location, requestUrl) {
+  if (!location) return null;
+  try {
+    const url = new URL(location, requestUrl);
+    return location.startsWith("/") ? url.pathname : `${url.origin}${url.pathname}`;
+  } catch (e) {
+    return null;
+  }
+}
+function sanitizeDiagnostic(value, headers) {
+  const secrets = collectCredentialSecrets(headers).flatMap(credentialVariants).filter((secret, index, values) => secret.length > 0 && values.indexOf(secret) === index).sort((left, right) => right.length - left.length);
+  return secrets.reduce(
+    (sanitized, secret) => sanitized.replace(
+      new RegExp(escapeRegExp(secret), "gi"),
+      "[REDACTED]"
+    ),
+    value
+  );
+}
+function collectCredentialSecrets(headers) {
+  var _a, _b;
+  const secrets = [];
+  for (const [name, value] of Object.entries(headers)) {
+    const lowerName = name.toLowerCase();
+    if (lowerName === "cookie") {
+      secrets.push(value);
+      for (const pair of value.split(";")) {
+        const trimmed = pair.trim();
+        if (trimmed.length === 0) continue;
+        secrets.push(trimmed);
+        const equals = trimmed.indexOf("=");
+        if (equals !== -1) secrets.push(unquote(trimmed.slice(equals + 1).trim()));
+      }
+      continue;
+    }
+    if (lowerName !== "authorization" && lowerName !== "proxy-authorization") continue;
+    secrets.push(value);
+    const match = /^\s*(\S+)(?:\s+([\s\S]+))?$/.exec(value);
+    const scheme = (_a = match == null ? void 0 : match[1]) == null ? void 0 : _a.toLowerCase();
+    const credential = (_b = match == null ? void 0 : match[2]) == null ? void 0 : _b.trim();
+    if (!credential) continue;
+    secrets.push(credential);
+    if (scheme === "basic") {
+      const decoded = Buffer.from(credential, "base64").toString("utf8");
+      if (decoded.length > 0) secrets.push(decoded);
+      const colon = decoded.indexOf(":");
+      if (colon !== -1) secrets.push(decoded.slice(colon + 1));
+    }
+  }
+  return secrets;
+}
+function credentialVariants(secret) {
+  const variants = [secret, encodeURIComponent(secret)];
+  try {
+    const decoded = decodeURIComponent(secret);
+    if (decoded !== secret) variants.push(decoded, encodeURIComponent(decoded));
+  } catch (e) {
+  }
+  return variants;
+}
+function unquote(value) {
+  return value.length >= 2 && value.startsWith('"') && value.endsWith('"') ? value.slice(1, -1) : value;
+}
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// src/confluence/cloud-id.ts
+async function detectCloudId(siteBaseUrl2, signal, timeoutMs) {
+  const transport = new NodeHttpTransport({
+    baseUrl: new URL(siteBaseUrl2).origin,
+    headers: { Accept: "application/json" },
+    timeoutMs
+  });
+  const origin = new URL(siteBaseUrl2).origin;
+  let response;
+  try {
+    response = await transport.requestJson({
+      method: "GET",
+      path: "/_edge/tenant_info",
+      signal
+    });
+  } catch (error) {
+    throw new Error(describeTenantInfoError(error, origin));
+  }
+  const cloudId = typeof response === "object" && response !== null && "cloudId" in response ? response.cloudId : void 0;
+  if (typeof cloudId !== "string" || !isValidCloudId(cloudId)) {
+    throw new Error("The site did not return a valid Cloud ID.");
+  }
+  return cloudId;
+}
+function describeTenantInfoError(error, origin) {
+  if (!(error instanceof TransportError)) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  switch (error.code) {
+    case "http":
+      return error.status === 404 ? `No Atlassian Cloud site was found at ${origin}.` : `${origin} answered the Cloud ID lookup with HTTP ${error.status}.`;
+    case "redirect":
+      return `${origin} redirected the Cloud ID lookup. Check that the URL is your atlassian.net site.`;
+    case "content-type":
+    case "json":
+      return `${origin} did not return Cloud ID information. Check that the URL is your atlassian.net site.`;
+    default:
+      return error.message;
+  }
+}
+
 // src/domain/validation.ts
 function validateDestination(destination) {
   const value = isRecord(destination) ? destination : {};
@@ -63,12 +491,18 @@ function isNonEmptyString(value) {
 
 // src/domain/settings.ts
 var DEFAULT_SETTINGS = {
+  deployment: "datacenter",
   confluenceUrl: "",
   destinations: [],
   authType: "pat",
   token: "",
   username: "",
   password: "",
+  cloudEmail: "",
+  cloudApiToken: "",
+  cloudTokenType: "classic",
+  cloudId: "",
+  cloudIdSite: "",
   stripFrontmatter: true,
   titleSource: "frontmatter"
 };
@@ -100,24 +534,36 @@ function migrateSettings(data, createId) {
     return { ...destination, id, label, spaceKey, parentPageId };
   });
   if (hasValidatedLegacyPair) changed = true;
+  const deployment = source.deployment === "datacenter" || source.deployment === "cloud" ? source.deployment : DEFAULT_SETTINGS.deployment;
   const confluenceUrl = normalizeStringSetting(source.confluenceUrl, DEFAULT_SETTINGS.confluenceUrl);
   const token = normalizeStringSetting(source.token, DEFAULT_SETTINGS.token);
   const username = normalizeStringSetting(source.username, DEFAULT_SETTINGS.username);
   const password = normalizeStringSetting(source.password, DEFAULT_SETTINGS.password);
+  const cloudEmail = normalizeStringSetting(source.cloudEmail, DEFAULT_SETTINGS.cloudEmail);
+  const cloudApiToken = normalizeStringSetting(source.cloudApiToken, DEFAULT_SETTINGS.cloudApiToken);
+  const cloudTokenType = source.cloudTokenType === "classic" || source.cloudTokenType === "scoped" ? source.cloudTokenType : DEFAULT_SETTINGS.cloudTokenType;
+  const cloudId = normalizeStringSetting(source.cloudId, DEFAULT_SETTINGS.cloudId);
+  const cloudIdSite = normalizeStringSetting(source.cloudIdSite, DEFAULT_SETTINGS.cloudIdSite);
   const authType = source.authType === "pat" || source.authType === "basic" ? source.authType : DEFAULT_SETTINGS.authType;
   const stripFrontmatter = typeof source.stripFrontmatter === "boolean" ? source.stripFrontmatter : DEFAULT_SETTINGS.stripFrontmatter;
   const titleSource = source.titleSource === "frontmatter" || source.titleSource === "filename" ? source.titleSource : DEFAULT_SETTINGS.titleSource;
-  if (source.confluenceUrl !== confluenceUrl || source.authType !== authType || source.token !== token || source.username !== username || source.password !== password || source.stripFrontmatter !== stripFrontmatter || source.titleSource !== titleSource) {
+  if (source.deployment !== deployment || source.confluenceUrl !== confluenceUrl || source.authType !== authType || source.token !== token || source.username !== username || source.password !== password || source.cloudEmail !== cloudEmail || source.cloudApiToken !== cloudApiToken || source.cloudTokenType !== cloudTokenType || source.cloudId !== cloudId || source.cloudIdSite !== cloudIdSite || source.stripFrontmatter !== stripFrontmatter || source.titleSource !== titleSource) {
     changed = true;
   }
   const settings = {
     ...source,
+    deployment,
     confluenceUrl,
     destinations,
     authType,
     token,
     username,
     password,
+    cloudEmail,
+    cloudApiToken,
+    cloudTokenType,
+    cloudId,
+    cloudIdSite,
     stripFrontmatter,
     titleSource
   };
@@ -158,10 +604,19 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
   }
   addConnectionSection(containerEl) {
     containerEl.createEl("h3", { text: "Connection" });
+    new import_obsidian.Setting(containerEl).setName("Deployment").setDesc("Confluence Cloud uses REST API v2 and API token authentication.").addDropdown(
+      (dropdown) => dropdown.addOption("datacenter", "Server / Data Center").addOption("cloud", "Cloud (atlassian.net)").setValue(this.plugin.settings.deployment).onChange(async (value) => {
+        this.plugin.settings.deployment = value;
+        await this.plugin.saveData(this.plugin.settings);
+        this.display();
+      })
+    );
+    const cloud = this.plugin.settings.deployment === "cloud";
+    const placeholder = cloud ? "https://your-site.atlassian.net/wiki" : "https://confluence.example.com";
     new import_obsidian.Setting(containerEl).setName("Confluence URL").setDesc(
-      "Base URL of your Confluence Server/DC instance (e.g. https://confluence.example.com)"
+      cloud ? 'Your Atlassian site URL (e.g. https://your-site.atlassian.net). Any path is replaced by "/wiki".' : "Base URL of your Confluence Server/DC instance, including its context path if any"
     ).addText(
-      (text) => text.setPlaceholder("https://confluence.example.com").setValue(this.plugin.settings.confluenceUrl).onChange(async (value) => {
+      (text) => text.setPlaceholder(placeholder).setValue(this.plugin.settings.confluenceUrl).onChange(async (value) => {
         this.plugin.settings.confluenceUrl = value.replace(
           /\/+$/,
           ""
@@ -244,6 +699,11 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
   }
   addAuthSection(containerEl) {
     containerEl.createEl("h3", { text: "Authentication" });
+    if (this.plugin.settings.deployment === "cloud") {
+      this.authContainerEl = containerEl.createDiv();
+      this.renderCloudAuthFields(this.authContainerEl);
+      return;
+    }
     new import_obsidian.Setting(containerEl).setName("Authentication type").setDesc("Choose between Personal Access Token or Basic Auth").addDropdown(
       (dropdown) => dropdown.addOption("pat", "Personal Access Token").addOption("basic", "Basic Auth (username/password)").setValue(this.plugin.settings.authType).onChange(async (value) => {
         this.plugin.settings.authType = value;
@@ -286,6 +746,67 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
         });
       });
     }
+  }
+  renderCloudAuthFields(containerEl) {
+    containerEl.empty();
+    new import_obsidian.Setting(containerEl).setName("API token type").setDesc("Scoped tokens are sent through the Atlassian API gateway (api.atlassian.com) and need the Cloud ID.").addDropdown(
+      (dropdown) => dropdown.addOption("classic", "API token (classic)").addOption("scoped", "API token with scopes").setValue(this.plugin.settings.cloudTokenType).onChange(async (value) => {
+        this.plugin.settings.cloudTokenType = value;
+        await this.plugin.saveData(this.plugin.settings);
+        this.renderCloudAuthFields(containerEl);
+      })
+    );
+    new import_obsidian.Setting(containerEl).setName("Email").setDesc("Email address of your Atlassian account").addText(
+      (text) => text.setPlaceholder("you@example.com").setValue(this.plugin.settings.cloudEmail).onChange(async (value) => {
+        this.plugin.settings.cloudEmail = value.trim();
+        await this.plugin.saveData(this.plugin.settings);
+      })
+    );
+    new import_obsidian.Setting(containerEl).setName("API token").setDesc("Create one at id.atlassian.com \u2192 Security \u2192 API tokens").addText((text) => {
+      text.inputEl.type = "password";
+      text.inputEl.autocomplete = "off";
+      text.setPlaceholder("Enter your API token").setValue(this.plugin.settings.cloudApiToken).onChange(async (value) => {
+        this.plugin.settings.cloudApiToken = value.trim();
+        await this.plugin.saveData(this.plugin.settings);
+      });
+    });
+    if (this.plugin.settings.cloudTokenType === "scoped") this.renderCloudIdField(containerEl);
+  }
+  renderCloudIdField(containerEl) {
+    const settings = this.plugin.settings;
+    const boundToOtherSite = settings.cloudId !== "" && settings.cloudIdSite !== cloudSiteOrigin(settings);
+    new import_obsidian.Setting(containerEl).setName("Cloud ID").setDesc(
+      boundToOtherSite ? `This Cloud ID was set for ${settings.cloudIdSite || "another site"}. Press Detect or re-enter it for the URL above.` : 'Identifies your site on the API gateway. "Detect" reads it from the site URL above.'
+    ).addText((text) => {
+      text.setPlaceholder("xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx").setValue(settings.cloudId).onChange(async (value) => {
+        settings.cloudId = value.trim();
+        settings.cloudIdSite = settings.cloudId === "" ? "" : cloudSiteOrigin(settings);
+        await this.plugin.saveData(settings);
+      });
+    }).addButton(
+      (button) => button.setButtonText("Detect").onClick(async () => {
+        button.setDisabled(true);
+        try {
+          const site = siteBaseUrl(settings);
+          const origin = new URL(site).origin;
+          const cloudIdBefore = settings.cloudId;
+          const cloudId = await detectCloudId(site, void 0, 1e4);
+          if (cloudSiteOrigin(settings) !== origin || settings.cloudId !== cloudIdBefore) {
+            new import_obsidian.Notice("Settings changed while detecting the Cloud ID. Press Detect again.");
+            return;
+          }
+          settings.cloudId = cloudId;
+          settings.cloudIdSite = origin;
+          await this.plugin.saveData(settings);
+          if (containerEl.isConnected) this.renderCloudAuthFields(containerEl);
+          new import_obsidian.Notice(`Cloud ID detected: ${cloudId}`);
+        } catch (error) {
+          new import_obsidian.Notice(`Unable to detect the Cloud ID: ${error instanceof Error ? error.message : String(error)}`);
+        } finally {
+          button.setDisabled(false);
+        }
+      })
+    );
   }
   addPublishingSection(containerEl) {
     containerEl.createEl("h3", { text: "Publishing" });
@@ -4240,310 +4761,6 @@ function errorMessage(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
-// src/confluence/transport.ts
-var nodeHttp = __toESM(require("http"));
-var nodeHttps = __toESM(require("https"));
-var TransportError = class extends Error {
-  constructor(code, message, status = null) {
-    super(message);
-    this.code = code;
-    this.status = status;
-    this.name = "TransportError";
-  }
-};
-var DEFAULT_TIMEOUT_MS = 3e4;
-var DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
-function validateConfluenceBaseUrl(value) {
-  let url;
-  try {
-    url = new URL(value);
-  } catch (e) {
-    throw new TransportError("invalid-url", "Confluence URL is invalid.");
-  }
-  const loopback = url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]" || url.hostname === "::1";
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
-    throw new TransportError(
-      "invalid-url",
-      "Confluence URL must use HTTPS unless it targets loopback."
-    );
-  }
-  if (url.username || url.password || url.search || url.hash) {
-    throw new TransportError(
-      "invalid-url",
-      "Confluence URL must not contain credentials, a query, or a fragment."
-    );
-  }
-  return url;
-}
-var NodeHttpTransport = class {
-  constructor(options2) {
-    var _a, _b;
-    this.baseUrl = validateConfluenceBaseUrl(options2.baseUrl);
-    this.headers = { ...options2.headers };
-    this.timeoutMs = (_a = options2.timeoutMs) != null ? _a : DEFAULT_TIMEOUT_MS;
-    this.maxResponseBytes = (_b = options2.maxResponseBytes) != null ? _b : DEFAULT_MAX_RESPONSE_BYTES;
-    if (!Number.isSafeInteger(this.maxResponseBytes) || this.maxResponseBytes <= 0) {
-      throw new TransportError(
-        "invalid-options",
-        "Confluence response byte limit must be a positive safe integer."
-      );
-    }
-  }
-  requestJson(request) {
-    return this.request(request, true);
-  }
-  requestEmpty(request) {
-    return this.request(request, false);
-  }
-  request(request, expectJson) {
-    var _a;
-    if ((_a = request.signal) == null ? void 0 : _a.aborted) {
-      return Promise.reject(new TransportError("aborted", "Confluence request was cancelled."));
-    }
-    let url;
-    try {
-      url = joinRequestUrl(this.baseUrl, request.path);
-    } catch (error) {
-      return Promise.reject(error);
-    }
-    const transport = url.protocol === "https:" ? nodeHttps : nodeHttp;
-    const headers = { ...this.headers, ...request.headers };
-    if (request.body !== void 0 && !hasHeader(headers, "content-length") && !hasHeader(headers, "transfer-encoding")) {
-      headers["Content-Length"] = String(
-        typeof request.body === "string" ? Buffer.byteLength(request.body) : request.body.byteLength
-      );
-    }
-    return new Promise((resolve, reject) => {
-      var _a2;
-      let settled = false;
-      let timer;
-      const cleanup = () => {
-        var _a3;
-        if (timer !== void 0) clearTimeout(timer);
-        (_a3 = request.signal) == null ? void 0 : _a3.removeEventListener("abort", abort);
-      };
-      const succeed = (value) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        resolve(value);
-      };
-      const fail = (error) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        reject(error);
-      };
-      const abort = () => {
-        fail(new TransportError("aborted", "Confluence request was cancelled."));
-        req.destroy();
-      };
-      const req = transport.request({
-        protocol: url.protocol,
-        hostname: unbracketHostname(url.hostname),
-        port: url.port || void 0,
-        path: `${url.pathname}${url.search}`,
-        method: request.method,
-        headers
-      }, (response) => {
-        var _a3;
-        const chunks = [];
-        const status = (_a3 = response.statusCode) != null ? _a3 : 0;
-        let receivedBytes = 0;
-        const failResponseTooLarge = () => {
-          if (settled) return;
-          fail(new TransportError(
-            "response-too-large",
-            "Confluence response exceeded the configured byte limit.",
-            status
-          ));
-          response.destroy();
-          req.destroy();
-        };
-        response.on("data", (chunk) => {
-          const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-          receivedBytes += buffer.byteLength;
-          if (receivedBytes > this.maxResponseBytes) {
-            failResponseTooLarge();
-            return;
-          }
-          chunks.push(buffer);
-        });
-        response.once("aborted", () => {
-          fail(new TransportError("network", "Confluence response was interrupted."));
-        });
-        response.once("error", () => {
-          fail(new TransportError("network", "Confluence response failed."));
-        });
-        const contentLength = parseContentLength(response.headers["content-length"]);
-        if (contentLength !== null && contentLength > this.maxResponseBytes) {
-          failResponseTooLarge();
-          return;
-        }
-        response.once("end", () => {
-          var _a4;
-          if (settled) return;
-          const body = Buffer.concat(chunks).toString("utf8");
-          if (status >= 300 && status < 400) {
-            const rawLocation = safeRedirectLocation(response.headers.location, url);
-            const location = rawLocation === null ? null : sanitizeDiagnostic(rawLocation, headers);
-            fail(new TransportError(
-              "redirect",
-              location ? `Confluence redirected the request to ${location}. Check the configured URL and authentication.` : "Confluence redirected the request. Check the configured URL and authentication.",
-              status
-            ));
-            return;
-          }
-          if (status < 200 || status >= 300) {
-            fail(new TransportError(
-              "http",
-              `Confluence request failed (${status}): ${sanitizeDiagnostic(body, headers).slice(0, 300)}`,
-              status
-            ));
-            return;
-          }
-          if (!expectJson) {
-            succeed(void 0);
-            return;
-          }
-          const contentType = String((_a4 = response.headers["content-type"]) != null ? _a4 : "");
-          if (!isJsonContentType(contentType)) {
-            fail(new TransportError(
-              "content-type",
-              "Confluence returned a successful response that was not JSON.",
-              status
-            ));
-            return;
-          }
-          try {
-            succeed(JSON.parse(body));
-          } catch (e) {
-            fail(new TransportError(
-              "json",
-              "Confluence returned malformed JSON.",
-              status
-            ));
-          }
-        });
-      });
-      req.once("error", () => {
-        fail(new TransportError("network", "Confluence request failed at the network layer."));
-      });
-      (_a2 = request.signal) == null ? void 0 : _a2.addEventListener("abort", abort, { once: true });
-      timer = setTimeout(() => {
-        fail(new TransportError("timeout", "Confluence request timed out."));
-        req.destroy();
-      }, this.timeoutMs);
-      if (request.body !== void 0) req.write(request.body);
-      req.end();
-    });
-  }
-};
-function joinRequestUrl(baseUrl, path) {
-  const url = new URL(baseUrl.toString());
-  const question = path.indexOf("?");
-  const pathname = question === -1 ? path : path.slice(0, question);
-  const search = question === -1 ? "" : path.slice(question);
-  if (/%(?:2f|5c)/i.test(pathname)) {
-    throw new TransportError(
-      "invalid-url",
-      "Confluence request pathname must not contain encoded path separators."
-    );
-  }
-  const contextPath = url.pathname.replace(/\/+$/, "");
-  const requestPath = pathname.replace(/^\/+/, "");
-  url.pathname = `${contextPath}/${requestPath}` || "/";
-  url.search = search;
-  url.hash = "";
-  if (contextPath !== "" && url.pathname !== contextPath && !url.pathname.startsWith(`${contextPath}/`)) {
-    throw new TransportError(
-      "invalid-url",
-      "Confluence request path must stay within the configured context path."
-    );
-  }
-  return url;
-}
-function isJsonContentType(contentType) {
-  return /^application\/(?:[A-Za-z0-9!#$&^_.+-]+\+)?json(?:\s*;|\s*$)/i.test(contentType);
-}
-function parseContentLength(value) {
-  if (value === void 0 || !/^\d+$/.test(value)) return null;
-  const length = Number(value);
-  return Number.isSafeInteger(length) ? length : null;
-}
-function hasHeader(headers, expectedName) {
-  return Object.keys(headers).some((name) => name.toLowerCase() === expectedName);
-}
-function unbracketHostname(hostname) {
-  return hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname;
-}
-function safeRedirectLocation(location, requestUrl) {
-  if (!location) return null;
-  try {
-    const url = new URL(location, requestUrl);
-    return location.startsWith("/") ? url.pathname : `${url.origin}${url.pathname}`;
-  } catch (e) {
-    return null;
-  }
-}
-function sanitizeDiagnostic(value, headers) {
-  const secrets = collectCredentialSecrets(headers).flatMap(credentialVariants).filter((secret, index, values) => secret.length > 0 && values.indexOf(secret) === index).sort((left, right) => right.length - left.length);
-  return secrets.reduce(
-    (sanitized, secret) => sanitized.replace(
-      new RegExp(escapeRegExp(secret), "gi"),
-      "[REDACTED]"
-    ),
-    value
-  );
-}
-function collectCredentialSecrets(headers) {
-  var _a, _b;
-  const secrets = [];
-  for (const [name, value] of Object.entries(headers)) {
-    const lowerName = name.toLowerCase();
-    if (lowerName === "cookie") {
-      secrets.push(value);
-      for (const pair of value.split(";")) {
-        const trimmed = pair.trim();
-        if (trimmed.length === 0) continue;
-        secrets.push(trimmed);
-        const equals = trimmed.indexOf("=");
-        if (equals !== -1) secrets.push(unquote(trimmed.slice(equals + 1).trim()));
-      }
-      continue;
-    }
-    if (lowerName !== "authorization" && lowerName !== "proxy-authorization") continue;
-    secrets.push(value);
-    const match = /^\s*(\S+)(?:\s+([\s\S]+))?$/.exec(value);
-    const scheme = (_a = match == null ? void 0 : match[1]) == null ? void 0 : _a.toLowerCase();
-    const credential = (_b = match == null ? void 0 : match[2]) == null ? void 0 : _b.trim();
-    if (!credential) continue;
-    secrets.push(credential);
-    if (scheme === "basic") {
-      const decoded = Buffer.from(credential, "base64").toString("utf8");
-      if (decoded.length > 0) secrets.push(decoded);
-      const colon = decoded.indexOf(":");
-      if (colon !== -1) secrets.push(decoded.slice(colon + 1));
-    }
-  }
-  return secrets;
-}
-function credentialVariants(secret) {
-  const variants = [secret, encodeURIComponent(secret)];
-  try {
-    const decoded = decodeURIComponent(secret);
-    if (decoded !== secret) variants.push(decoded, encodeURIComponent(decoded));
-  } catch (e) {
-  }
-  return variants;
-}
-function unquote(value) {
-  return value.length >= 2 && value.startsWith('"') && value.endsWith('"') ? value.slice(1, -1) : value;
-}
-function escapeRegExp(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 // src/confluence/repository.ts
 var PAGE_EXPAND = "version,ancestors,space";
 var ATTACHMENT_LIMIT = 100;
@@ -4658,9 +4875,14 @@ var ConfluenceRepository = class {
     });
   }
   async listAttachments(pageId, signal) {
-    var _a;
     const cached = this.attachmentCache.get(pageId);
     if (cached !== void 0) return cached;
+    const attachments = await this.fetchAttachments(pageId, signal);
+    this.attachmentCache.set(pageId, attachments);
+    return attachments;
+  }
+  async fetchAttachments(pageId, signal) {
+    var _a;
     let path = `/rest/api/content/${encodeURIComponent(pageId)}/child/attachment?limit=${ATTACHMENT_LIMIT}&expand=metadata`;
     const visited = /* @__PURE__ */ new Set();
     const attachments = /* @__PURE__ */ new Map();
@@ -4676,7 +4898,6 @@ var ConfluenceRepository = class {
       }
       path = (_a = collection._links) == null ? void 0 : _a.next;
     }
-    this.attachmentCache.set(pageId, attachments);
     return attachments;
   }
   async putAttachment(pageId, filename, data, mimeType, signal) {
@@ -4811,6 +5032,291 @@ function containsBytes(haystack, needle) {
   return false;
 }
 
+// src/confluence/cloud-repository.ts
+var PAGE_LIMIT = 100;
+var ConfluenceCloudRepository = class extends ConfluenceRepository {
+  constructor(transport, siteBaseUrl2, apiBaseUrl2 = siteBaseUrl2) {
+    super(transport);
+    this.spaceIdsByKey = /* @__PURE__ */ new Map();
+    this.spaceKeysById = /* @__PURE__ */ new Map();
+    const site = new URL(siteBaseUrl2);
+    const api = new URL(apiBaseUrl2);
+    this.origins = /* @__PURE__ */ new Set([site.origin, api.origin]);
+    this.viaGateway = site.origin !== api.origin;
+    this.contextPaths = [.../* @__PURE__ */ new Set([api.pathname, site.pathname])].map((path) => path.replace(/\/+$/, "")).filter((path) => path !== "").sort((left, right) => right.length - left.length);
+  }
+  async getPage(pageId, signal) {
+    let response;
+    try {
+      response = await this.transport.requestJson({
+        method: "GET",
+        path: `/api/v2/pages/${encodeURIComponent(pageId)}?status=current`,
+        signal
+      });
+    } catch (error) {
+      if (error instanceof TransportError && error.status === 404) return null;
+      throw error;
+    }
+    if (!isCloudPageResponse(response)) throw new Error("Confluence returned an invalid page response.");
+    if (response.status !== void 0 && response.status !== "current") return null;
+    const spaceKey = await this.spaceKeyForId(response.spaceId, signal);
+    const ownership = await this.fetchCloudOwnership(pageId, signal);
+    return resolveCloudPage(response, spaceKey, ownership);
+  }
+  async findPagesByTitle(spaceKey, title, signal) {
+    const spaceId = await this.spaceIdForKey(spaceKey, signal);
+    const query = new URLSearchParams({
+      "space-id": spaceId,
+      title,
+      status: "current",
+      limit: String(PAGE_LIMIT)
+    });
+    let path = `/api/v2/pages?${query.toString()}`;
+    const visited = /* @__PURE__ */ new Set();
+    const pages = [];
+    while (path !== void 0) {
+      assertUnvisited(path, visited, "page search");
+      const collection = cloudCollection(await this.transport.requestJson({
+        method: "GET",
+        path,
+        signal
+      }), isCloudPageResponse, "page");
+      for (const page of collection.results) {
+        const pageSpaceKey = page.spaceId === spaceId ? spaceKey : await this.spaceKeyForId(page.spaceId, signal);
+        const ownership = await this.fetchCloudOwnership(page.id, signal);
+        pages.push(resolveCloudPage(page, pageSpaceKey, ownership));
+      }
+      path = this.nextPath(collection);
+    }
+    return pages;
+  }
+  async createPage(spaceKey, parentId, title, body, signal) {
+    var _a;
+    const spaceId = await this.spaceIdForKey(spaceKey, signal);
+    const page = await this.transport.requestJson({
+      method: "POST",
+      path: "/api/v2/pages",
+      body: JSON.stringify({
+        spaceId,
+        status: "current",
+        title,
+        parentId,
+        body: { representation: "storage", value: body }
+      }),
+      headers: { "Content-Type": "application/json" },
+      signal
+    });
+    if (!isCloudPageResponse(page)) throw new Error("Confluence returned an invalid page response.");
+    return resolveCloudPage({ ...page, parentId: (_a = page.parentId) != null ? _a : parentId }, spaceKey, null);
+  }
+  async setPageOwnership(pageId, ownership, signal) {
+    await this.transport.requestJson({
+      method: "POST",
+      path: `/api/v2/pages/${encodeURIComponent(pageId)}/properties`,
+      body: JSON.stringify({ key: PAGE_OWNERSHIP_PROPERTY, value: ownership }),
+      headers: { "Content-Type": "application/json" },
+      signal
+    });
+  }
+  /**
+   * Moves the page to the trash, then tries to purge it so rolled-back placeholders do
+   * not accumulate there. Purging needs space admin permission and may hit the rollback
+   * deadline, so any purge failure is ignored: the page has already left the published tree.
+   */
+  async deletePage(pageId, signal) {
+    const path = `/api/v2/pages/${encodeURIComponent(pageId)}`;
+    await this.transport.requestEmpty({ method: "DELETE", path, signal });
+    try {
+      await this.transport.requestEmpty({ method: "DELETE", path: `${path}?purge=true`, signal });
+    } catch (e) {
+    }
+  }
+  async updatePage(pageId, title, body, currentVersion, signal) {
+    await this.transport.requestEmpty({
+      method: "PUT",
+      path: `/api/v2/pages/${encodeURIComponent(pageId)}`,
+      body: JSON.stringify({
+        id: pageId,
+        status: "current",
+        title,
+        body: { representation: "storage", value: body },
+        version: { number: currentVersion + 1 }
+      }),
+      headers: { "Content-Type": "application/json" },
+      signal
+    });
+  }
+  async fetchAttachments(pageId, signal) {
+    let path = `/api/v2/pages/${encodeURIComponent(pageId)}/attachments?limit=${ATTACHMENT_LIMIT}`;
+    const visited = /* @__PURE__ */ new Set();
+    const attachments = /* @__PURE__ */ new Map();
+    while (path !== void 0) {
+      assertUnvisited(path, visited, "attachment listing");
+      const collection = cloudCollection(await this.transport.requestJson({
+        method: "GET",
+        path,
+        signal
+      }), isCloudAttachmentResponse, "attachment");
+      for (const attachment of collection.results) {
+        attachments.set(attachment.title, {
+          id: attachment.id,
+          title: attachment.title,
+          metadata: typeof attachment.mediaType === "string" ? { mediaType: attachment.mediaType } : void 0
+        });
+      }
+      path = this.nextPath(collection);
+    }
+    return attachments;
+  }
+  async fetchCloudOwnership(pageId, signal) {
+    const query = new URLSearchParams({ key: PAGE_OWNERSHIP_PROPERTY });
+    let response;
+    try {
+      response = await this.transport.requestJson({
+        method: "GET",
+        path: `/api/v2/pages/${encodeURIComponent(pageId)}/properties?${query.toString()}`,
+        signal
+      });
+    } catch (error) {
+      if (error instanceof TransportError && error.status === 404) return null;
+      throw error;
+    }
+    const collection = cloudCollection(response, isRecord4, "content property");
+    const property = collection.results.find((item) => item.key === PAGE_OWNERSHIP_PROPERTY);
+    return property === void 0 ? null : parseOwnershipProperty(pageId, property);
+  }
+  async spaceIdForKey(spaceKey, signal) {
+    const cached = this.spaceIdsByKey.get(spaceKey);
+    if (cached !== void 0) return cached;
+    const query = new URLSearchParams({ keys: spaceKey, limit: "1" });
+    let response;
+    try {
+      response = await this.transport.requestJson({
+        method: "GET",
+        path: `/api/v2/spaces?${query.toString()}`,
+        signal
+      });
+    } catch (error) {
+      if (this.viaGateway && error instanceof TransportError && error.status === 404) {
+        throw new Error(
+          `The Atlassian API gateway returned 404 while looking up space ${spaceKey}. Check the Cloud ID, the API token, and its scopes.`
+        );
+      }
+      throw error;
+    }
+    const collection = cloudCollection(response, isCloudSpaceResponse, "space");
+    const space = collection.results.find((item) => item.key === spaceKey);
+    if (space === void 0) {
+      const differentCase = collection.results.find(
+        (item) => item.key.toLowerCase() === spaceKey.toLowerCase()
+      );
+      if (differentCase !== void 0) {
+        throw new Error(
+          `Confluence space key ${spaceKey} does not match ${differentCase.key}; space keys are case-sensitive.`
+        );
+      }
+      throw new Error(this.viaGateway ? `Confluence space ${spaceKey} was not found or is not visible to this account. Check that the scoped API token includes read:space:confluence.` : `Confluence space ${spaceKey} was not found or is not visible to this account.`);
+    }
+    this.rememberSpace(space);
+    return space.id;
+  }
+  async spaceKeyForId(spaceId, signal) {
+    const cached = this.spaceKeysById.get(spaceId);
+    if (cached !== void 0) return cached;
+    let response;
+    try {
+      response = await this.transport.requestJson({
+        method: "GET",
+        path: `/api/v2/spaces/${encodeURIComponent(spaceId)}`,
+        signal
+      });
+    } catch (error) {
+      if (error instanceof TransportError && error.status === 404) return "";
+      throw error;
+    }
+    if (!isCloudSpaceResponse(response)) throw new Error("Confluence returned an invalid space response.");
+    this.rememberSpace(response);
+    return response.key;
+  }
+  rememberSpace(space) {
+    this.spaceIdsByKey.set(space.key, space.id);
+    this.spaceKeysById.set(space.id, space.key);
+  }
+  /**
+   * v2 `_links.next` is root-relative and already contains a context path (`/wiki`, or
+   * the gateway path), while the transport prefixes every request with the API base path.
+   */
+  nextPath(collection) {
+    var _a;
+    const next = (_a = collection._links) == null ? void 0 : _a.next;
+    if (next === void 0) return void 0;
+    let path = next;
+    if (/^[a-z][a-z\d+.-]*:/i.test(next) || next.startsWith("//")) {
+      const url = new URL(next);
+      if (!this.origins.has(url.origin)) {
+        throw new Error("Confluence returned a pagination link to a different origin.");
+      }
+      path = `${url.pathname}${url.search}`;
+    }
+    const contextPath = this.contextPaths.find((prefix) => path.startsWith(`${prefix}/`));
+    if (contextPath !== void 0) return path.slice(contextPath.length);
+    if (path.startsWith("/ex/")) {
+      throw new Error("Confluence returned a pagination link for a different Cloud site.");
+    }
+    return path;
+  }
+};
+function resolveCloudPage(page, spaceKey, ownership) {
+  var _a, _b, _c;
+  return {
+    id: page.id,
+    title: page.title,
+    spaceKey,
+    parentPageId: (_a = page.parentId) != null ? _a : null,
+    version: page.version.number,
+    webui: (_c = (_b = page._links) == null ? void 0 : _b.webui) != null ? _c : null,
+    ownership
+  };
+}
+function cloudCollection(value, isItem, itemName) {
+  if (!isRecord4(value) || !Array.isArray(value.results) || !value.results.every(isItem)) {
+    throw new Error(`Confluence returned an invalid ${itemName} collection response.`);
+  }
+  if (value._links !== void 0 && (!isRecord4(value._links) || value._links.next !== void 0 && typeof value._links.next !== "string")) {
+    throw new Error(`Confluence returned an invalid ${itemName} collection response.`);
+  }
+  return value;
+}
+function isCloudPageResponse(value) {
+  if (!isRecord4(value) || typeof value.id !== "string" || value.id.length === 0 || typeof value.title !== "string" || typeof value.spaceId !== "string" || !isRecord4(value.version) || typeof value.version.number !== "number" || !Number.isSafeInteger(value.version.number)) return false;
+  if (value.status !== void 0 && typeof value.status !== "string") return false;
+  if (value.parentId !== void 0 && value.parentId !== null && typeof value.parentId !== "string") {
+    return false;
+  }
+  if (value._links !== void 0 && (!isRecord4(value._links) || value._links.webui !== void 0 && typeof value._links.webui !== "string")) return false;
+  return true;
+}
+function isCloudAttachmentResponse(value) {
+  return isRecord4(value) && typeof value.id === "string" && value.id.length > 0 && typeof value.title === "string";
+}
+function isCloudSpaceResponse(value) {
+  return isRecord4(value) && typeof value.id === "string" && value.id.length > 0 && typeof value.key === "string";
+}
+
+// src/confluence/connection-factory.ts
+function createConfluenceConnection(settings, createTransport = (options2) => new NodeHttpTransport(options2)) {
+  const siteUrl = siteBaseUrl(settings);
+  const requestUrl = apiBaseUrl(settings);
+  validateConfluenceBaseUrl(siteUrl);
+  validateConfluenceBaseUrl(requestUrl);
+  const transport = createTransport({
+    baseUrl: requestUrl,
+    headers: { Authorization: authorizationHeader(settings), Accept: "application/json" }
+  });
+  const repository = settings.deployment === "cloud" ? new ConfluenceCloudRepository(transport, siteUrl, requestUrl) : new ConfluenceRepository(transport);
+  return { siteUrl, requestUrl, repository };
+}
+
 // src/main.ts
 var ConfluencePublisherPlugin = class extends import_obsidian6.Plugin {
   constructor() {
@@ -4910,8 +5416,9 @@ var ConfluencePublisherPlugin = class extends import_obsidian6.Plugin {
       new import_obsidian6.Notice(errors.join("\n"));
       return;
     }
+    let connection;
     try {
-      validateConfluenceBaseUrl(this.settings.confluenceUrl);
+      connection = createConfluenceConnection(this.settings);
     } catch (error) {
       new import_obsidian6.Notice(error instanceof Error ? error.message : String(error));
       return;
@@ -4921,7 +5428,7 @@ var ConfluencePublisherPlugin = class extends import_obsidian6.Plugin {
     const progressModal = new ProgressModal(this.app, () => controller.abort());
     progressModal.open();
     try {
-      const publisher = this.createPublisher();
+      const publisher = this.createPublisher(connection);
       for await (const event of publisher.publish(files, destination, controller.signal, {
         mainPath: (_a = selection == null ? void 0 : selection.mainFile) == null ? void 0 : _a.path,
         outgoingChildPaths: selection == null ? void 0 : selection.outgoingChildPaths
@@ -4942,28 +5449,12 @@ var ConfluencePublisherPlugin = class extends import_obsidian6.Plugin {
       this.activePublish = null;
     }
   }
-  createPublisher() {
-    const authorization = this.authorizationHeader();
-    const transport = new NodeHttpTransport({
-      baseUrl: this.settings.confluenceUrl,
-      headers: { Authorization: authorization, Accept: "application/json" }
-    });
+  createPublisher(connection) {
     return new Publisher({
       notes: new ObsidianNoteRepository(this.app),
-      repository: new ConfluenceRepository(transport),
-      settings: this.settings
+      repository: connection.repository,
+      // Publication records and page links use the site URL, never the API gateway.
+      settings: { ...this.settings, confluenceUrl: connection.siteUrl }
     });
-  }
-  authorizationHeader() {
-    if (this.settings.authType === "pat") {
-      if (this.settings.token.length === 0) {
-        throw new Error("Please set your Personal Access Token in settings.");
-      }
-      return `Bearer ${this.settings.token}`;
-    }
-    if (this.settings.username.length === 0 || this.settings.password.length === 0) {
-      throw new Error("Please set username and password in settings.");
-    }
-    return `Basic ${Buffer.from(`${this.settings.username}:${this.settings.password}`).toString("base64")}`;
   }
 };

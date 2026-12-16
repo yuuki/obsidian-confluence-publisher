@@ -4,6 +4,37 @@ import type { ConfluencePublisherSettings } from './settings';
 import { validateDestination } from './validation';
 
 describe('migrateSettings', () => {
+	it('defaults existing settings to Server/Data Center and preserves Cloud', () => {
+		const createId = (): string => 'unused';
+		const legacy = migrateSettings({ ...DEFAULT_SETTINGS, deployment: undefined }, createId);
+		const cloud = migrateSettings({ ...DEFAULT_SETTINGS, deployment: 'cloud' }, createId);
+		const invalid = migrateSettings({ ...DEFAULT_SETTINGS, deployment: 'server' }, createId);
+
+		expect(legacy).toMatchObject({ changed: true, settings: { deployment: 'datacenter' } });
+		expect(cloud).toMatchObject({ changed: false, settings: { deployment: 'cloud' } });
+		expect(invalid).toMatchObject({ changed: true, settings: { deployment: 'datacenter' } });
+	});
+
+	it('adds empty Cloud credentials without touching Server/DC credentials', () => {
+		const { cloudEmail: _email, cloudApiToken: _token, cloudTokenType: _type, cloudId: _id, cloudIdSite: _site, ...legacy } = {
+			...DEFAULT_SETTINGS, username: 'dc-user', password: 'dc-password',
+		};
+		const result = migrateSettings(legacy, () => 'unused');
+
+		expect(result).toMatchObject({
+			changed: true,
+			settings: {
+				username: 'dc-user',
+				password: 'dc-password',
+				cloudEmail: '',
+				cloudApiToken: '',
+				cloudTokenType: 'classic',
+				cloudId: '',
+				cloudIdSite: '',
+			},
+		});
+	});
+
 	it('normalizes, saves, and stably reloads falsy persisted data', async () => {
 		const saved: ConfluencePublisherSettings[] = [];
 		const save = async (settings: ConfluencePublisherSettings): Promise<void> => {

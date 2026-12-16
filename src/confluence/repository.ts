@@ -14,13 +14,13 @@ import type {
 // Confluence throws a server-side error when `expand=metadata.properties.<key>` is requested
 // for a property that has never been set on any page, so ownership is fetched separately.
 const PAGE_EXPAND = 'version,ancestors,space';
-const ATTACHMENT_LIMIT = 100;
+export const ATTACHMENT_LIMIT = 100;
 
 export class ConfluenceRepository implements PublishRepository {
   private readonly attachmentCache = new Map<string, Map<string, ConfluenceAttachmentResponse>>();
   private readonly uploadedAttachmentAliases = new Map<string, Map<string, ConfluenceAttachmentResponse>>();
 
-  constructor(private readonly transport: NodeHttpTransport) {}
+  constructor(protected readonly transport: NodeHttpTransport) {}
 
   async getPage(pageId: string, signal: AbortSignal): Promise<ResolvedPage | null> {
     let response: unknown;
@@ -156,6 +156,15 @@ export class ConfluenceRepository implements PublishRepository {
     const cached = this.attachmentCache.get(pageId);
     if (cached !== undefined) return cached;
 
+    const attachments = await this.fetchAttachments(pageId, signal);
+    this.attachmentCache.set(pageId, attachments);
+    return attachments;
+  }
+
+  protected async fetchAttachments(
+    pageId: string,
+    signal: AbortSignal,
+  ): Promise<Map<string, ConfluenceAttachmentResponse>> {
     let path: string | undefined = `/rest/api/content/${encodeURIComponent(pageId)}/child/attachment?limit=${ATTACHMENT_LIMIT}&expand=metadata`;
     const visited = new Set<string>();
     const attachments = new Map<string, ConfluenceAttachmentResponse>();
@@ -169,8 +178,6 @@ export class ConfluenceRepository implements PublishRepository {
       }
       path = collection._links?.next;
     }
-
-    this.attachmentCache.set(pageId, attachments);
     return attachments;
   }
 
@@ -234,7 +241,7 @@ function resolvePage(
   };
 }
 
-function parseOwnershipProperty(pageId: string, response: unknown): PageOwnership {
+export function parseOwnershipProperty(pageId: string, response: unknown): PageOwnership {
   const value = isRecord(response) ? response.value : undefined;
   if (
     typeof value !== 'object'
@@ -257,7 +264,7 @@ function parseOwnershipProperty(pageId: string, response: unknown): PageOwnershi
   };
 }
 
-function assertUnvisited(path: string, visited: Set<string>, operation: string): void {
+export function assertUnvisited(path: string, visited: Set<string>, operation: string): void {
   if (visited.has(path)) throw new Error(`Confluence returned a pagination cycle during ${operation}.`);
   visited.add(path);
 }
@@ -353,7 +360,7 @@ function isAttachmentResponse(value: unknown): value is ConfluenceAttachmentResp
     && typeof value.title === 'string';
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 

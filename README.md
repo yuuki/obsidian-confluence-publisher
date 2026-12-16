@@ -1,6 +1,6 @@
 # Confluence Publisher for Obsidian
 
-Publish Obsidian notes to **Confluence Server / Data Center** while preserving images, wikilinks, callouts, and task lists.
+Publish Obsidian notes to **Confluence Cloud** and **Confluence Server / Data Center** while preserving images, wikilinks, callouts, and task lists.
 
 ## Features
 
@@ -11,16 +11,18 @@ Publish Obsidian notes to **Confluence Server / Data Center** while preserving i
 - **Reliable image updates** — Vault paths produce collision-resistant attachment names, and referenced attachments are created or updated on every publish.
 - **Preflight validation and recovery** — Invalid destinations, duplicate titles or page IDs, unresolved images, and ownership mismatches stop the publish before remote writes.
 - **Cancelable publishing** — A running publish can be canceled, and only the placeholder page whose ownership could not be recorded is rolled back.
-- **Two authentication methods** — Personal Access Token (Bearer) or Basic Auth (username/password).
+- **Cloud and Server/Data Center** — Cloud uses REST API v2 with email + API token; Server/Data Center uses REST API v1 with a Personal Access Token (Bearer) or Basic Auth (username/password).
 
 ## Requirements
 
 - Obsidian **1.0.0+** on desktop
-- Confluence **Server or Data Center** with REST API v1 enabled
-- A Personal Access Token or username/password with permission to read, create, update, and delete pages, manage content properties, and upload attachments
+- One of:
+  - Confluence **Cloud** (`https://<site>.atlassian.net`) and an Atlassian account email plus [API token](https://id.atlassian.com/manage-profile/security/api-tokens)
+  - Confluence **Server or Data Center** with REST API v1 enabled and a Personal Access Token or username/password
+- Permission to read, create, update, and delete pages, manage content properties, and upload attachments
 - An HTTPS Confluence URL; plain HTTP is accepted only for `localhost`, `127.0.0.1`, and `::1`
 
-Confluence Cloud and Obsidian mobile are not supported.
+Obsidian mobile is not supported.
 
 ## Installation
 
@@ -59,15 +61,38 @@ Open Obsidian → Settings → Confluence Publisher.
 
 | Setting | Description |
 |---|---|
-| **Confluence URL** | Base URL of the Server/DC instance, including its context path if applicable. HTTPS is required except for loopback development URLs. |
+| **Deployment** | `Server / Data Center` (default) or `Cloud (atlassian.net)`. |
+| **Confluence URL** | Server/DC: base URL including its context path if applicable. Cloud: the site URL; any path is replaced by `/wiki`, so `https://example.atlassian.net`, `https://example.atlassian.net/wiki`, and a pasted page URL are equivalent. HTTPS is required except for loopback development URLs. |
 | **Destinations** | One or more presets containing a label, Space Key, and direct Parent Page ID. Incomplete rows remain editable but cannot be selected for publishing. |
-| **Authentication type** | Personal Access Token or Basic Auth. |
+| **Authentication** | Server/DC: Personal Access Token or Basic Auth. Cloud: account email and API token (sent as Basic Auth), stored separately from the Server/DC credentials so switching deployments never sends one product's credentials to the other. Choose **API token (classic)** or **API token with scopes**; see [Scoped API tokens](#scoped-api-tokens-cloud). |
 | **Strip frontmatter** | Remove YAML frontmatter from published content (enabled by default). |
 | **Title source** | Use the frontmatter `title` value when present, or use the note filename. |
 
-To find a Parent Page ID, open the target parent page and locate `pageId=123456` in its URL.
+To find a Parent Page ID, open the target parent page and locate `pageId=123456` in its URL (Server/DC) or the number in `/wiki/spaces/KEY/pages/123456/...` (Cloud). On Cloud, the Space Key is the key shown in `/wiki/spaces/KEY/`; personal spaces use keys such as `~5f1a...`.
 
 Changing the label of a destination keeps its identity. Changing its space or parent makes existing publication records fail validation; add a new destination when it should represent a different target.
+
+### Scoped API tokens (Cloud)
+
+Atlassian rejects scoped API tokens on the site URL, so with **API token with scopes** the plugin sends requests to the Atlassian API gateway, `https://api.atlassian.com/ex/confluence/<Cloud ID>/wiki`. Page links and publication records still use the site URL, so switching between classic and scoped tokens keeps existing publications valid.
+
+1. Create the token at [id.atlassian.com → Security → API tokens](https://id.atlassian.com/manage-profile/security/api-tokens) with **Create API token with scopes**, choosing Confluence.
+2. Select the scopes below.
+3. In the plugin settings, enter your site URL (not the `api.atlassian.com` gateway URL), choose **API token with scopes**, enter the email and token, then press **Detect** next to **Cloud ID**. Detection reads `https://<site>.atlassian.net/_edge/tenant_info`, which Atlassian documents for finding the Cloud ID but does not version as a REST API; if it fails, copy the Cloud ID from `admin.atlassian.com/s/<Cloud ID>/` instead. A Cloud ID is bound to the site URL it was detected or entered for; after changing the site URL, detect or enter it again, otherwise publishing stops before sending any request.
+
+The gateway answers both an unknown Cloud ID and rejected credentials with `404`, so a 404 during the space lookup is reported as a Cloud ID, token, or scope problem.
+
+| Scope | Used for |
+|---|---|
+| `read:space:confluence` | Resolving the destination space key to its ID |
+| `read:page:confluence` | Reading pages, title search, reading the ownership property |
+| `write:page:confluence` | Creating and updating pages, writing the ownership property |
+| `delete:page:confluence` | Rolling back a placeholder page whose ownership could not be recorded |
+| `read:attachment:confluence` | Listing existing attachments |
+| `write:attachment:confluence` | Uploading and updating images (REST API v1) |
+| `read:content-details:confluence` | Reading the v1 attachment upload response |
+
+The scope for each v2 endpoint follows Atlassian's v2 reference. The v1 attachment upload has no published v2 equivalent, and its scope pair is based on reported working configurations. If a request fails with `401 ... scope does not match`, the error names the endpoint whose scope is missing.
 
 ## Usage
 
@@ -136,6 +161,8 @@ Wikilinks resolve only against publication records for the selected destination.
 - Removing a note does not delete its Confluence page or attachments.
 - Old basename-only image attachments are retained.
 - Note embeds are links, not transclusions.
+- On Cloud, a published page that was moved to the trash, archived, or turned into a draft is treated as missing, as on Server/DC. Republishing creates a new page instead of silently restoring the old one.
+- On Cloud, a rolled-back placeholder page is moved to the trash and then purged. Purging requires space admin permission; without it the page stays in the space trash.
 
 ## License
 

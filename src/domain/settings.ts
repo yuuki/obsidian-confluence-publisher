@@ -1,23 +1,39 @@
 import type { Destination } from './publication';
 
+export type ConfluenceDeployment = 'datacenter' | 'cloud';
+export type CloudTokenType = 'classic' | 'scoped';
+
 export interface ConfluencePublisherSettings {
+	deployment: ConfluenceDeployment;
 	confluenceUrl: string;
 	destinations: Destination[];
 	authType: 'pat' | 'basic';
 	token: string;
 	username: string;
 	password: string;
+	cloudEmail: string;
+	cloudApiToken: string;
+	cloudTokenType: CloudTokenType;
+	cloudId: string;
+	/** Site origin the Cloud ID belongs to; a Cloud ID is never used for another site. */
+	cloudIdSite: string;
 	stripFrontmatter: boolean;
 	titleSource: 'frontmatter' | 'filename';
 }
 
 export const DEFAULT_SETTINGS: ConfluencePublisherSettings = {
+	deployment: 'datacenter',
 	confluenceUrl: '',
 	destinations: [],
 	authType: 'pat',
 	token: '',
 	username: '',
 	password: '',
+	cloudEmail: '',
+	cloudApiToken: '',
+	cloudTokenType: 'classic',
+	cloudId: '',
+	cloudIdSite: '',
 	stripFrontmatter: true,
 	titleSource: 'frontmatter',
 };
@@ -74,10 +90,20 @@ export function migrateSettings(
 		return { ...destination, id, label, spaceKey, parentPageId };
 	});
 	if (hasValidatedLegacyPair) changed = true;
+	const deployment = source.deployment === 'datacenter' || source.deployment === 'cloud'
+		? source.deployment
+		: DEFAULT_SETTINGS.deployment;
 	const confluenceUrl = normalizeStringSetting(source.confluenceUrl, DEFAULT_SETTINGS.confluenceUrl);
 	const token = normalizeStringSetting(source.token, DEFAULT_SETTINGS.token);
 	const username = normalizeStringSetting(source.username, DEFAULT_SETTINGS.username);
 	const password = normalizeStringSetting(source.password, DEFAULT_SETTINGS.password);
+	const cloudEmail = normalizeStringSetting(source.cloudEmail, DEFAULT_SETTINGS.cloudEmail);
+	const cloudApiToken = normalizeStringSetting(source.cloudApiToken, DEFAULT_SETTINGS.cloudApiToken);
+	const cloudTokenType = source.cloudTokenType === 'classic' || source.cloudTokenType === 'scoped'
+		? source.cloudTokenType
+		: DEFAULT_SETTINGS.cloudTokenType;
+	const cloudId = normalizeStringSetting(source.cloudId, DEFAULT_SETTINGS.cloudId);
+	const cloudIdSite = normalizeStringSetting(source.cloudIdSite, DEFAULT_SETTINGS.cloudIdSite);
 	const authType = source.authType === 'pat' || source.authType === 'basic'
 		? source.authType
 		: DEFAULT_SETTINGS.authType;
@@ -88,11 +114,17 @@ export function migrateSettings(
 		? source.titleSource
 		: DEFAULT_SETTINGS.titleSource;
 	if (
-		source.confluenceUrl !== confluenceUrl
+		source.deployment !== deployment
+		|| source.confluenceUrl !== confluenceUrl
 		|| source.authType !== authType
 		|| source.token !== token
 		|| source.username !== username
 		|| source.password !== password
+		|| source.cloudEmail !== cloudEmail
+		|| source.cloudApiToken !== cloudApiToken
+		|| source.cloudTokenType !== cloudTokenType
+		|| source.cloudId !== cloudId
+		|| source.cloudIdSite !== cloudIdSite
 		|| source.stripFrontmatter !== stripFrontmatter
 		|| source.titleSource !== titleSource
 	) {
@@ -100,12 +132,18 @@ export function migrateSettings(
 	}
 	const settings: ConfluencePublisherSettings = {
 		...source,
+		deployment,
 		confluenceUrl,
 		destinations,
 		authType,
 		token,
 		username,
 		password,
+		cloudEmail,
+		cloudApiToken,
+		cloudTokenType,
+		cloudId,
+		cloudIdSite,
 		stripFrontmatter,
 		titleSource,
 	} as ConfluencePublisherSettings;
