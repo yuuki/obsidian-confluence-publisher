@@ -1,16 +1,18 @@
 import { randomUUID } from 'crypto';
-import { Notice, Plugin } from 'obsidian';
+import { Notice, Plugin, type TFile } from 'obsidian';
 import {
 	ConfluencePublisherSettings,
 	ConfluenceDestination,
 	DEFAULT_SETTINGS,
 	ConfluenceSettingTab,
 } from './settings';
+import { parsePageReference } from './domain/overwrite-target';
 import { loadMigratedSettings } from './domain/settings';
 import { validateDestination, validatePublishFiles } from './domain/validation';
 import { FileSelectModal, type FileSelection } from './ui/file-select-modal';
 import { DestinationSelectModal } from './ui/destination-select-modal';
 import { ProgressModal } from './ui/progress-modal';
+import { OverwriteTargetModal } from './ui/overwrite-target-modal';
 import { PublishReviewModal, type PublishReview } from './ui/publish-review-modal';
 import { Publisher } from './publisher';
 import { ObsidianNoteRepository } from './obsidian/note-repository';
@@ -45,6 +47,21 @@ export default class ConfluencePublisherPlugin extends Plugin {
 				if (!checking) this.selectDestination(dest => this.reviewPublish(dest, {
 					files: [file], mainFile: file, outgoingChildPaths: new Set(),
 				}));
+				return true;
+			},
+		});
+
+		this.addCommand({
+			id: 'overwrite-existing',
+			name: 'Overwrite existing Confluence page with current note',
+			checkCallback: (checking) => {
+				const file = this.app.workspace.getActiveFile();
+				if (file === null || file.extension.toLowerCase() !== 'md') return false;
+				if (!checking) this.selectDestination((dest) => {
+					const picker: OverwriteTargetModal = new OverwriteTargetModal(this.app, file.path, dest, (reference, signal) =>
+						this.reviewOverwrite(dest, file, reference, picker, signal));
+					picker.open();
+				});
 				return true;
 			},
 		});
@@ -102,14 +119,7 @@ export default class ConfluencePublisherPlugin extends Plugin {
 				new Notice(errors.join('\n'));
 				return;
 			}
-			const connection = createConfluenceConnection(this.settings);
-			const notes = new ObsidianNoteRepository(this.app);
-			const publisher = new Publisher({
-				notes,
-				repository: connection.repository,
-				// Publication records and page links use the site URL, never the API gateway.
-				settings: { ...this.settings, confluenceUrl: connection.siteUrl },
-			});
+			const { siteUrl, notes, publisher } = this.createPublisher();
 			const options = {
 				mainPath: selection?.mainFile?.path,
 				outgoingChildPaths: selection?.outgoingChildPaths,
@@ -120,7 +130,7 @@ export default class ConfluencePublisherPlugin extends Plugin {
 				new Notice('No notes are published to this destination.');
 				return;
 			}
-			const review = { site: connection.siteUrl, destination, files, options, canGoBack: !!picker };
+			const review = { site: siteUrl, destination, files, options, canGoBack: !!picker };
 			new PublishReviewModal(this.app, review, () => {
 				picker?.close();
 				void this.runPublish(review, publisher);
@@ -130,6 +140,48 @@ export default class ConfluencePublisherPlugin extends Plugin {
 		} finally {
 			this.preparingReview = false;
 		}
+	}
+
+	/** Throws a user-facing error, which the page input dialog shows next to the input. */
+	private async reviewOverwrite(
+		target: ConfluenceDestination,
+		file: TFile,
+		input: string,
+		picker: OverwriteTargetModal,
+		signal: AbortSignal,
+	): Promise<void> {
+		if (this.preparingReview || this.activePublish) {
+			throw new Error('A Confluence publish is already in progress.');
+		}
+		this.preparingReview = true;
+		try {
+			const destination = { ...target };
+			const { siteUrl, notes, publisher } = this.createPublisher();
+			const reference = parsePageReference(input, siteUrl);
+			const files = await notes.prepareReview(destination.id, [file]);
+			const overwrite = await publisher.inspectOverwrite(files[0], destination, reference, signal);
+			if (signal.aborted) return;
+			const options = { overwrite: { pageId: overwrite.pageId, version: overwrite.version } };
+			const review = { site: siteUrl, destination, files, options, canGoBack: true, overwrite };
+			new PublishReviewModal(this.app, review, () => {
+				picker.close();
+				void this.runPublish(review, publisher);
+			}).open();
+		} finally {
+			this.preparingReview = false;
+		}
+	}
+
+	private createPublisher() {
+		const { siteUrl, repository } = createConfluenceConnection(this.settings);
+		const notes = new ObsidianNoteRepository(this.app);
+		const publisher = new Publisher({
+			notes,
+			repository,
+			// Publication records and page links use the site URL, never the API gateway.
+			settings: { ...this.settings, confluenceUrl: siteUrl },
+		});
+		return { siteUrl, notes, publisher };
 	}
 
 	private async runPublish(

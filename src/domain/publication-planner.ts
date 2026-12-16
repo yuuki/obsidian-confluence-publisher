@@ -131,7 +131,7 @@ function collectDuplicates(
 	return issues;
 }
 
-function isUrlWithinBase(pageUrl: string, baseUrl: string): boolean {
+export function isUrlWithinBase(pageUrl: string, baseUrl: string): boolean {
 	try {
 		const page = new URL(pageUrl);
 		const base = new URL(baseUrl);
@@ -180,7 +180,7 @@ async function resolveNote(
 			issue: {
 				code: 'ambiguous-page',
 				path: note.path,
-				message: `Unable to safely identify a unique existing page for title "${note.title}". Verify the destination and ownership information.`,
+				message: `Unable to safely identify a unique existing page for title "${note.title}". Verify the destination and ownership information. To replace a page that this plugin did not create, use "Overwrite existing Confluence page with current note".`,
 			},
 		};
 	}

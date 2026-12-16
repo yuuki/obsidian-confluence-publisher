@@ -35,7 +35,7 @@ __export(main_exports, {
 });
 module.exports = __toCommonJS(main_exports);
 var import_crypto5 = require("crypto");
-var import_obsidian7 = require("obsidian");
+var import_obsidian8 = require("obsidian");
 
 // src/ui/dialog.ts
 var import_crypto = require("crypto");
@@ -890,6 +890,294 @@ var RemoveDestinationModal = class extends import_obsidian.Modal {
   }
 };
 
+// src/domain/publication.ts
+var PAGE_OWNERSHIP_PROPERTY = "obsidian-confluence-publisher";
+function normalizeBaseUrl(value) {
+  return value.trim().replace(/\/+$/, "");
+}
+function destinationSnapshot(baseUrl, destination) {
+  return {
+    destinationId: destination.id,
+    baseUrl: normalizeBaseUrl(baseUrl),
+    spaceKey: destination.spaceKey.trim(),
+    parentPageId: destination.parentPageId.trim()
+  };
+}
+function isSamePublicationDestination(record, destination) {
+  var _a;
+  return record.destinationId === destination.destinationId && normalizeBaseUrl(record.baseUrl) === normalizeBaseUrl(destination.baseUrl) && record.spaceKey === destination.spaceKey && ((_a = record.destinationParentPageId) != null ? _a : record.parentPageId) === destination.parentPageId;
+}
+
+// src/domain/publication-planner.ts
+async function buildPublicationPlan(input) {
+  var _a;
+  const { snapshot, issues: localIssues } = validatePublicationPlanInput(input.baseUrl, input.destination, input.notes);
+  const parentPageId = (_a = input.parentPageId) != null ? _a : snapshot.parentPageId;
+  if (localIssues.length > 0) return { ok: false, issues: localIssues };
+  const pages = [];
+  const remoteIssues = [];
+  for (const note of input.notes) {
+    input.signal.throwIfAborted();
+    const resolution = await resolveNote(snapshot, parentPageId, note, input.repository, input.signal);
+    if ("issue" in resolution) remoteIssues.push(resolution.issue);
+    else pages.push(resolution.page);
+  }
+  return remoteIssues.length > 0 ? { ok: false, issues: remoteIssues } : { ok: true, snapshot, pages };
+}
+function validatePublicationPlanInput(baseUrl, destination, notes) {
+  const snapshot = destinationSnapshot(baseUrl, destination);
+  return { snapshot, issues: validateLocalInput(snapshot, notes) };
+}
+function validateLocalInput(snapshot, notes) {
+  var _a;
+  const issues = [];
+  if (snapshot.spaceKey === "" || snapshot.parentPageId === "") {
+    issues.push({
+      code: "invalid-destination",
+      path: null,
+      message: "Please enter the destination space key and parent page ID."
+    });
+  }
+  issues.push(...collectDuplicates(notes, (note) => note.title.trim(), "duplicate-title", "Duplicate publication title"));
+  issues.push(...collectDuplicates(
+    notes,
+    (note) => {
+      var _a2, _b, _c, _d;
+      return (_d = (_c = (_a2 = note.publication) == null ? void 0 : _a2.pageId) != null ? _c : (_b = note.legacyPublication) == null ? void 0 : _b.pageId) != null ? _d : "";
+    },
+    "duplicate-page-id",
+    "Duplicate Confluence page ID"
+  ));
+  for (const note of notes) {
+    for (const image of note.images) {
+      if (image.resolvedPath === null) {
+        issues.push({
+          code: "unresolved-image",
+          path: note.path,
+          message: `Unable to resolve image "${image.sourcePath}". Check the linked file.`
+        });
+      }
+    }
+    if (note.publication !== null && !isSamePublicationDestination(note.publication, snapshot)) {
+      issues.push({
+        code: "destination-mismatch",
+        path: note.path,
+        message: "The saved publication destination does not match the selected destination."
+      });
+    }
+    const legacyPageUrl = (_a = note.legacyPublication) == null ? void 0 : _a.pageUrl;
+    if (legacyPageUrl !== null && legacyPageUrl !== void 0 && !isUrlWithinBase(legacyPageUrl, snapshot.baseUrl)) {
+      issues.push({
+        code: "destination-mismatch",
+        path: note.path,
+        message: "The legacy Confluence URL does not match the selected base URL."
+      });
+    }
+  }
+  return issues;
+}
+function collectDuplicates(notes, valueOf, code, description) {
+  const groups = /* @__PURE__ */ new Map();
+  for (const note of notes) {
+    const value = valueOf(note);
+    if (value === "") continue;
+    const group = groups.get(value);
+    if (group === void 0) groups.set(value, [note]);
+    else group.push(note);
+  }
+  const issues = [];
+  for (const [value, group] of groups) {
+    if (group.length < 2) continue;
+    const paths = group.map((note) => note.path).join(", ");
+    for (const note of group) {
+      issues.push({
+        code,
+        path: note.path,
+        message: `${description} "${value}" is duplicated: ${paths}`
+      });
+    }
+  }
+  return issues;
+}
+function isUrlWithinBase(pageUrl2, baseUrl) {
+  try {
+    const page = new URL(pageUrl2);
+    const base = new URL(baseUrl);
+    if (page.origin !== base.origin) return false;
+    const basePath = base.pathname.replace(/\/+$/, "");
+    return page.pathname === basePath || page.pathname.startsWith(`${basePath}/`);
+  } catch (e) {
+    return false;
+  }
+}
+async function resolveNote(snapshot, parentPageId, note, repository, signal) {
+  var _a, _b, _c, _d;
+  const isLegacy = note.publication === null && note.legacyPublication !== null;
+  const savedPageId = (_d = (_c = (_a = note.publication) == null ? void 0 : _a.pageId) != null ? _c : (_b = note.legacyPublication) == null ? void 0 : _b.pageId) != null ? _d : null;
+  if (savedPageId !== null) {
+    const savedPage = await repository.getPage(savedPageId, signal);
+    signal.throwIfAborted();
+    if (savedPage !== null) return resolveSavedPage(snapshot, parentPageId, note, savedPage, isLegacy);
+  }
+  signal.throwIfAborted();
+  const candidates = await repository.findPagesByTitle(snapshot.spaceKey, note.title, signal);
+  signal.throwIfAborted();
+  if (candidates.length === 0) {
+    return {
+      page: {
+        note,
+        ...parentPageId === snapshot.parentPageId ? {} : { parentPageId },
+        pageId: null,
+        operation: "create",
+        migrateLegacy: isLegacy,
+        claimOwnership: false
+      }
+    };
+  }
+  const candidate = candidates[0];
+  if (candidates.length !== 1 || !isExactOwnedPage(candidate, snapshot, parentPageId, note.path)) {
+    return {
+      issue: {
+        code: "ambiguous-page",
+        path: note.path,
+        message: `Unable to safely identify a unique existing page for title "${note.title}". Verify the destination and ownership information. To replace a page that this plugin did not create, use "Overwrite existing Confluence page with current note".`
+      }
+    };
+  }
+  return {
+    page: {
+      note,
+      ...parentPageId === snapshot.parentPageId ? {} : { parentPageId },
+      pageId: candidate.id,
+      operation: "update",
+      migrateLegacy: isLegacy,
+      claimOwnership: false
+    }
+  };
+}
+function resolveSavedPage(snapshot, parentPageId, note, page, isLegacy) {
+  const exactLocation = page.spaceKey === snapshot.spaceKey && page.parentPageId === parentPageId;
+  const exactOwnership = isExpectedOwnership(page.ownership, snapshot.destinationId, note.path);
+  const acceptableLegacyOwnership = isLegacy && page.ownership === null;
+  if (!exactLocation || !exactOwnership && !acceptableLegacyOwnership) {
+    return {
+      issue: {
+        code: "destination-mismatch",
+        path: note.path,
+        message: `Saved page ID "${page.id}" does not match the destination or ownership information.`
+      }
+    };
+  }
+  return {
+    page: {
+      note,
+      ...parentPageId === snapshot.parentPageId ? {} : { parentPageId },
+      pageId: page.id,
+      operation: "update",
+      migrateLegacy: isLegacy,
+      claimOwnership: acceptableLegacyOwnership
+    }
+  };
+}
+function isExactOwnedPage(page, snapshot, parentPageId, sourcePath) {
+  return page.spaceKey === snapshot.spaceKey && page.parentPageId === parentPageId && isExpectedOwnership(page.ownership, snapshot.destinationId, sourcePath);
+}
+function isExpectedOwnership(ownership, destinationId, sourcePath) {
+  return (ownership == null ? void 0 : ownership.schemaVersion) === 1 && ownership.destinationId === destinationId && ownership.sourcePath === sourcePath;
+}
+
+// src/domain/overwrite-target.ts
+function parsePageReference(input, siteUrl) {
+  var _a, _b;
+  const value = input.trim();
+  if (/^\d+$/.test(value)) return { pageId: value };
+  let url;
+  try {
+    url = new URL(value);
+  } catch (e) {
+    throw new Error("Enter a Confluence page URL or a numeric page ID.");
+  }
+  if (!isUrlWithinBase(value, siteUrl)) {
+    throw new Error(`The page URL must belong to ${siteUrl}.`);
+  }
+  const path = url.pathname.slice(new URL(siteUrl).pathname.replace(/\/+$/, "").length);
+  const pageId = (_b = url.searchParams.get("pageId")) != null ? _b : (_a = /^\/spaces\/[^/]+\/pages\/(?:edit(?:-v2)?\/)?(\d+)(?:\/|$)/.exec(path)) == null ? void 0 : _a[1];
+  if (pageId && /^\d+$/.test(pageId)) return { pageId };
+  const display = /^\/display\/([^/]+)\/([^/]+)\/?$/.exec(path);
+  const spaceKey = display ? decodeSegment(display[1]) : url.searchParams.get("spaceKey");
+  const title = display ? decodeSegment(display[2]) : url.searchParams.get("title");
+  if (spaceKey && title) return { spaceKey, title };
+  throw new Error("No page ID was found in the URL. Enter the numeric page ID instead.");
+}
+async function planOverwrite(input) {
+  var _a, _b, _c;
+  const { note, repository, signal } = input;
+  const { snapshot, issues } = validatePublicationPlanInput(input.baseUrl, input.destination, [note]);
+  if (issues.length > 0) throw new Error(issues.map((issue) => issue.message).join("\n"));
+  const page = await findTarget(input.reference, snapshot.spaceKey, repository, signal);
+  signal.throwIfAborted();
+  if (page.spaceKey !== snapshot.spaceKey) {
+    throw new Error(
+      `Page "${page.title}" is in space ${page.spaceKey || "(unknown)"}, but the destination uses ${snapshot.spaceKey}. Choose or add a destination for that space.`
+    );
+  }
+  if (page.parentPageId === null) {
+    throw new Error(`Page "${page.title}" has no parent page. Space home pages and other top-level pages cannot be overwritten.`);
+  }
+  const { ownership } = page;
+  if (ownership !== null && (ownership.destinationId !== snapshot.destinationId || ownership.sourcePath !== note.path)) {
+    throw new Error(`Page "${page.title}" is already managed by the note "${ownership.sourcePath}".`);
+  }
+  if (input.expectedVersion !== void 0 && page.version !== input.expectedVersion) {
+    throw new Error(`Page "${page.title}" was edited after you reviewed it. Review the page again.`);
+  }
+  const savedPageId = (_c = (_a = note.publication) == null ? void 0 : _a.pageId) != null ? _c : (_b = note.legacyPublication) == null ? void 0 : _b.pageId;
+  if (savedPageId !== void 0 && savedPageId !== page.id && await repository.getPage(savedPageId, signal) !== null) {
+    throw new Error(`This note is already published to page ${savedPageId} at this destination. Overwriting another page would leave that page unmanaged.`);
+  }
+  signal.throwIfAborted();
+  const sameTitle = await repository.findPagesByTitle(snapshot.spaceKey, note.title, signal);
+  signal.throwIfAborted();
+  if (sameTitle.some((candidate) => candidate.id !== page.id)) {
+    throw new Error(`Another page in space ${snapshot.spaceKey} is already titled "${note.title}". Change the note title first.`);
+  }
+  const planned = {
+    note,
+    ...page.parentPageId === snapshot.parentPageId ? {} : { parentPageId: page.parentPageId },
+    pageId: page.id,
+    operation: "update",
+    migrateLegacy: note.publication === null && note.legacyPublication !== null,
+    claimOwnership: ownership === null
+  };
+  return { page, plan: { ok: true, snapshot, pages: [planned] } };
+}
+async function findTarget(reference, destinationSpaceKey, repository, signal) {
+  if ("pageId" in reference) {
+    const page = await repository.getPage(reference.pageId, signal);
+    if (page === null) {
+      throw new Error(`Page ${reference.pageId} was not found or is not visible to this account.`);
+    }
+    return page;
+  }
+  if (reference.spaceKey !== destinationSpaceKey) {
+    throw new Error(
+      `The page URL is in space ${reference.spaceKey}, but the destination uses ${destinationSpaceKey}. Choose or add a destination for that space.`
+    );
+  }
+  const pages = await repository.findPagesByTitle(reference.spaceKey, reference.title, signal);
+  if (pages.length !== 1) {
+    throw new Error(`Unable to find a unique page titled "${reference.title}". Enter the numeric page ID instead.`);
+  }
+  return pages[0];
+}
+function decodeSegment(value) {
+  try {
+    return decodeURIComponent(value.replace(/\+/g, " "));
+  } catch (e) {
+    return "";
+  }
+}
+
 // src/ui/file-select-modal.ts
 var import_obsidian2 = require("obsidian");
 
@@ -1319,9 +1607,59 @@ var ProgressModal = class extends import_obsidian4.Modal {
   }
 };
 
-// src/ui/publish-review-modal.ts
+// src/ui/overwrite-target-modal.ts
 var import_obsidian5 = require("obsidian");
-var PublishReviewModal = class extends import_obsidian5.Modal {
+var OverwriteTargetModal = class extends import_obsidian5.Modal {
+  constructor(app, notePath, destination, onSubmit) {
+    super(app);
+    this.notePath = notePath;
+    this.destination = destination;
+    this.onSubmit = onSubmit;
+    this.lookup = new AbortController();
+  }
+  onOpen() {
+    const { contentEl, destination } = this;
+    contentEl.style.overflowWrap = "anywhere";
+    const description = contentEl.createDiv({
+      text: `Choose the page in ${destination.label || destination.spaceKey} (space ${destination.spaceKey}) to replace with ${this.notePath}. You can review the page before anything changes.`
+    });
+    labelDialog(this, "Overwrite existing page", description);
+    const form = contentEl.createEl("form");
+    form.style.marginTop = "16px";
+    const label = form.createEl("label", { text: "Page URL or page ID" });
+    const input = label.createEl("input", { type: "text" });
+    input.style.cssText = "display:block;width:100%;margin-top:4px";
+    input.autocomplete = "off";
+    const error = form.createDiv();
+    error.setAttribute("role", "alert");
+    error.style.cssText = "margin-top:8px;color:var(--text-error);white-space:pre-line";
+    const buttons = form.createDiv({ cls: "modal-button-container" });
+    const cancel = buttons.createEl("button", { text: "Cancel", type: "button" });
+    cancel.addEventListener("click", () => this.close());
+    const review = buttons.createEl("button", { cls: "mod-cta", text: "Review", type: "submit" });
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (review.disabled) return;
+      error.textContent = "";
+      review.disabled = true;
+      review.textContent = "Checking page\u2026";
+      this.onSubmit(input.value, this.lookup.signal).catch((caught) => {
+        error.textContent = caught instanceof Error ? caught.message : String(caught);
+      }).finally(() => {
+        review.disabled = false;
+        review.textContent = "Review";
+      });
+    });
+    input.focus();
+  }
+  onClose() {
+    this.lookup.abort();
+  }
+};
+
+// src/ui/publish-review-modal.ts
+var import_obsidian6 = require("obsidian");
+var PublishReviewModal = class extends import_obsidian6.Modal {
   constructor(app, review, onConfirm) {
     super(app);
     this.review = review;
@@ -1330,15 +1668,16 @@ var PublishReviewModal = class extends import_obsidian5.Modal {
   onOpen() {
     var _a;
     const { contentEl } = this;
-    const { site, destination, files, options: options2, canGoBack } = this.review;
+    const { site, destination, files, options: options2, canGoBack, overwrite } = this.review;
     contentEl.style.overflowWrap = "anywhere";
     const target = contentEl.createDiv();
     target.createEl("strong", { text: destination.label || destination.spaceKey });
     target.createDiv({ text: site, cls: "setting-item-description" });
     target.createDiv({
-      text: `Space: ${destination.spaceKey} \xB7 Destination parent ID: ${destination.parentPageId}`
+      text: overwrite ? `Space: ${destination.spaceKey}` : `Space: ${destination.spaceKey} \xB7 Destination parent ID: ${destination.parentPageId}`
     });
-    labelDialog(this, "Review before publishing", target);
+    if (overwrite) this.renderOverwrite(target, overwrite);
+    labelDialog(this, overwrite ? "Review before overwriting" : "Review before publishing", target);
     const list2 = contentEl.createDiv({ cls: "confluence-review-list" });
     list2.style.cssText = "margin-top:16px;max-height:40vh;overflow-y:auto";
     list2.setAttribute("role", "list");
@@ -1349,19 +1688,32 @@ var PublishReviewModal = class extends import_obsidian5.Modal {
       row.style.cssText = "padding:6px 0;border-top:1px solid var(--background-modifier-border)";
       if ((_a = options2.outgoingChildPaths) == null ? void 0 : _a.has(file.path)) {
         row.createDiv({ cls: "setting-item-description", text: `Child of ${options2.mainPath}` });
-      } else if (file.savedParentPageId) {
+      } else if (!overwrite && file.savedParentPageId) {
         row.createDiv({ cls: "setting-item-description", text: `Keeps parent page ID: ${file.savedParentPageId}` });
       }
     }
     const buttons = contentEl.createDiv({ cls: "modal-button-container" });
     const cancel = buttons.createEl("button", { text: canGoBack ? "Back" : "Cancel" });
     cancel.addEventListener("click", () => this.close());
-    const publish = buttons.createEl("button", { cls: "mod-cta", text: `Publish ${noteCount(files.length)}` });
+    const publish = buttons.createEl("button", overwrite ? { cls: "mod-warning", text: "Overwrite page" } : { cls: "mod-cta", text: `Publish ${noteCount(files.length)}` });
     publish.addEventListener("click", () => {
       this.close();
       this.onConfirm();
     }, { once: true });
     cancel.focus();
+  }
+  renderOverwrite(target, overwrite) {
+    const { currentTitle, newTitle, pageId, pageUrl: pageUrl2, version } = overwrite;
+    const page = target.createDiv();
+    page.style.marginTop = "12px";
+    page.appendText("Page to overwrite: ");
+    page.createEl("a", { text: currentTitle, href: pageUrl2 });
+    page.appendText(` (ID ${pageId}, version ${version})`);
+    if (newTitle !== currentTitle) target.createDiv({ text: `The page will be renamed to "${newTitle}".` });
+    const warning = target.createDiv({
+      text: "The note below replaces the entire page body. The current body stays available in the Confluence page history."
+    });
+    warning.style.color = "var(--text-error)";
   }
 };
 
@@ -3934,27 +4286,6 @@ function convertMarkdown(markdown, context) {
   return { storage, images, issues };
 }
 
-// src/domain/publication.ts
-var PAGE_OWNERSHIP_PROPERTY = "obsidian-confluence-publisher";
-function normalizeBaseUrl(value) {
-  return value.trim().replace(/\/+$/, "");
-}
-function destinationSnapshot(baseUrl, destination) {
-  return {
-    destinationId: destination.id,
-    baseUrl: normalizeBaseUrl(baseUrl),
-    spaceKey: destination.spaceKey.trim(),
-    parentPageId: destination.parentPageId.trim()
-  };
-}
-function isSameDestination(left, right) {
-  return left.destinationId === right.destinationId && normalizeBaseUrl(left.baseUrl) === normalizeBaseUrl(right.baseUrl) && left.spaceKey === right.spaceKey && left.parentPageId === right.parentPageId;
-}
-function isSamePublicationDestination(record, destination) {
-  var _a;
-  return record.destinationId === destination.destinationId && normalizeBaseUrl(record.baseUrl) === normalizeBaseUrl(destination.baseUrl) && record.spaceKey === destination.spaceKey && ((_a = record.destinationParentPageId) != null ? _a : record.parentPageId) === destination.parentPageId;
-}
-
 // src/domain/publication-metadata.ts
 var PUBLICATIONS_KEY = "confluence-publications";
 function readPublication(frontmatter, destinationId) {
@@ -4001,187 +4332,9 @@ function isRecord3(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-// src/domain/publication-planner.ts
-async function buildPublicationPlan(input) {
-  var _a;
-  const { snapshot, issues: localIssues } = validatePublicationPlanInput(input.baseUrl, input.destination, input.notes);
-  const parentPageId = (_a = input.parentPageId) != null ? _a : snapshot.parentPageId;
-  if (localIssues.length > 0) return { ok: false, issues: localIssues };
-  const pages = [];
-  const remoteIssues = [];
-  for (const note of input.notes) {
-    input.signal.throwIfAborted();
-    const resolution = await resolveNote(snapshot, parentPageId, note, input.repository, input.signal);
-    if ("issue" in resolution) remoteIssues.push(resolution.issue);
-    else pages.push(resolution.page);
-  }
-  return remoteIssues.length > 0 ? { ok: false, issues: remoteIssues } : { ok: true, snapshot, pages };
-}
-function validatePublicationPlanInput(baseUrl, destination, notes) {
-  const snapshot = destinationSnapshot(baseUrl, destination);
-  return { snapshot, issues: validateLocalInput(snapshot, notes) };
-}
-function validateLocalInput(snapshot, notes) {
-  var _a;
-  const issues = [];
-  if (snapshot.spaceKey === "" || snapshot.parentPageId === "") {
-    issues.push({
-      code: "invalid-destination",
-      path: null,
-      message: "Please enter the destination space key and parent page ID."
-    });
-  }
-  issues.push(...collectDuplicates(notes, (note) => note.title.trim(), "duplicate-title", "Duplicate publication title"));
-  issues.push(...collectDuplicates(
-    notes,
-    (note) => {
-      var _a2, _b, _c, _d;
-      return (_d = (_c = (_a2 = note.publication) == null ? void 0 : _a2.pageId) != null ? _c : (_b = note.legacyPublication) == null ? void 0 : _b.pageId) != null ? _d : "";
-    },
-    "duplicate-page-id",
-    "Duplicate Confluence page ID"
-  ));
-  for (const note of notes) {
-    for (const image of note.images) {
-      if (image.resolvedPath === null) {
-        issues.push({
-          code: "unresolved-image",
-          path: note.path,
-          message: `Unable to resolve image "${image.sourcePath}". Check the linked file.`
-        });
-      }
-    }
-    if (note.publication !== null && !isSamePublicationDestination(note.publication, snapshot)) {
-      issues.push({
-        code: "destination-mismatch",
-        path: note.path,
-        message: "The saved publication destination does not match the selected destination."
-      });
-    }
-    const legacyPageUrl = (_a = note.legacyPublication) == null ? void 0 : _a.pageUrl;
-    if (legacyPageUrl !== null && legacyPageUrl !== void 0 && !isUrlWithinBase(legacyPageUrl, snapshot.baseUrl)) {
-      issues.push({
-        code: "destination-mismatch",
-        path: note.path,
-        message: "The legacy Confluence URL does not match the selected base URL."
-      });
-    }
-  }
-  return issues;
-}
-function collectDuplicates(notes, valueOf, code, description) {
-  const groups = /* @__PURE__ */ new Map();
-  for (const note of notes) {
-    const value = valueOf(note);
-    if (value === "") continue;
-    const group = groups.get(value);
-    if (group === void 0) groups.set(value, [note]);
-    else group.push(note);
-  }
-  const issues = [];
-  for (const [value, group] of groups) {
-    if (group.length < 2) continue;
-    const paths = group.map((note) => note.path).join(", ");
-    for (const note of group) {
-      issues.push({
-        code,
-        path: note.path,
-        message: `${description} "${value}" is duplicated: ${paths}`
-      });
-    }
-  }
-  return issues;
-}
-function isUrlWithinBase(pageUrl2, baseUrl) {
-  try {
-    const page = new URL(pageUrl2);
-    const base = new URL(baseUrl);
-    if (page.origin !== base.origin) return false;
-    const basePath = base.pathname.replace(/\/+$/, "");
-    return page.pathname === basePath || page.pathname.startsWith(`${basePath}/`);
-  } catch (e) {
-    return false;
-  }
-}
-async function resolveNote(snapshot, parentPageId, note, repository, signal) {
-  var _a, _b, _c, _d;
-  const isLegacy = note.publication === null && note.legacyPublication !== null;
-  const savedPageId = (_d = (_c = (_a = note.publication) == null ? void 0 : _a.pageId) != null ? _c : (_b = note.legacyPublication) == null ? void 0 : _b.pageId) != null ? _d : null;
-  if (savedPageId !== null) {
-    const savedPage = await repository.getPage(savedPageId, signal);
-    signal.throwIfAborted();
-    if (savedPage !== null) return resolveSavedPage(snapshot, parentPageId, note, savedPage, isLegacy);
-  }
-  signal.throwIfAborted();
-  const candidates = await repository.findPagesByTitle(snapshot.spaceKey, note.title, signal);
-  signal.throwIfAborted();
-  if (candidates.length === 0) {
-    return {
-      page: {
-        note,
-        ...parentPageId === snapshot.parentPageId ? {} : { parentPageId },
-        pageId: null,
-        operation: "create",
-        migrateLegacy: isLegacy,
-        claimOwnership: false
-      }
-    };
-  }
-  const candidate = candidates[0];
-  if (candidates.length !== 1 || !isExactOwnedPage(candidate, snapshot, parentPageId, note.path)) {
-    return {
-      issue: {
-        code: "ambiguous-page",
-        path: note.path,
-        message: `Unable to safely identify a unique existing page for title "${note.title}". Verify the destination and ownership information.`
-      }
-    };
-  }
-  return {
-    page: {
-      note,
-      ...parentPageId === snapshot.parentPageId ? {} : { parentPageId },
-      pageId: candidate.id,
-      operation: "update",
-      migrateLegacy: isLegacy,
-      claimOwnership: false
-    }
-  };
-}
-function resolveSavedPage(snapshot, parentPageId, note, page, isLegacy) {
-  const exactLocation = page.spaceKey === snapshot.spaceKey && page.parentPageId === parentPageId;
-  const exactOwnership = isExpectedOwnership(page.ownership, snapshot.destinationId, note.path);
-  const acceptableLegacyOwnership = isLegacy && page.ownership === null;
-  if (!exactLocation || !exactOwnership && !acceptableLegacyOwnership) {
-    return {
-      issue: {
-        code: "destination-mismatch",
-        path: note.path,
-        message: `Saved page ID "${page.id}" does not match the destination or ownership information.`
-      }
-    };
-  }
-  return {
-    page: {
-      note,
-      ...parentPageId === snapshot.parentPageId ? {} : { parentPageId },
-      pageId: page.id,
-      operation: "update",
-      migrateLegacy: isLegacy,
-      claimOwnership: acceptableLegacyOwnership
-    }
-  };
-}
-function isExactOwnedPage(page, snapshot, parentPageId, sourcePath) {
-  return page.spaceKey === snapshot.spaceKey && page.parentPageId === parentPageId && isExpectedOwnership(page.ownership, snapshot.destinationId, sourcePath);
-}
-function isExpectedOwnership(ownership, destinationId, sourcePath) {
-  return (ownership == null ? void 0 : ownership.schemaVersion) === 1 && ownership.destinationId === destinationId && ownership.sourcePath === sourcePath;
-}
-
 // src/obsidian/note-repository.ts
 var import_crypto4 = require("crypto");
-var import_obsidian6 = require("obsidian");
+var import_obsidian7 = require("obsidian");
 var FRONTMATTER_START_RE = /^---\r?\n/;
 var FRONTMATTER_RE = /^---\r?\n([\s\S]*?)^---[ \t]*(?:\r?\n|$)/m;
 var InvalidFrontmatterError = class extends Error {
@@ -4199,7 +4352,7 @@ function parseNoteSource(path, basename, raw) {
   if (match === null) return { path, basename, raw, frontmatter: {}, body: raw };
   let parsed;
   try {
-    parsed = (0, import_obsidian6.parseYaml)(match[1]);
+    parsed = (0, import_obsidian7.parseYaml)(match[1]);
   } catch (error) {
     throw new InvalidFrontmatterError(path, error instanceof Error ? error.message : void 0);
   }
@@ -4245,11 +4398,23 @@ var ObsidianNoteRepository = class {
       const note = await this.readForVaultScan(file);
       if (note === null) continue;
       const record = readPublication(note.frontmatter, destination.destinationId);
-      if (record !== null && isSameDestination(record, destination)) {
+      if (record !== null && isSamePublicationDestination(record, destination)) {
         published.push({ path: note.path, title: resolveNoteTitle(note, titleSource), record });
       }
     }
     return published;
+  }
+  async findNotesForPage(pageId, destination) {
+    const paths = [];
+    for (const file of this.listMarkdownFiles()) {
+      const note = await this.readForVaultScan(file);
+      if (note === null) continue;
+      const record = readPublication(note.frontmatter, destination.destinationId);
+      const legacy = record === null ? readLegacyPublication(note.frontmatter) : null;
+      const matches = record !== null ? record.pageId === pageId : (legacy == null ? void 0 : legacy.pageId) === pageId && (legacy.pageUrl === null || isUrlWithinBase(legacy.pageUrl, destination.baseUrl));
+      if (matches) paths.push(note.path);
+    }
+    return paths;
   }
   async prepareReview(destinationId, selection) {
     const files = (selection != null ? selection : this.app.vault.getMarkdownFiles()).map((file) => ({
@@ -4322,10 +4487,26 @@ var Publisher = class {
   constructor(dependencies) {
     this.dependencies = dependencies;
   }
+  /** Resolves and checks the page a user wants to overwrite. Performs no remote writes. */
+  async inspectOverwrite(file, destination, reference, signal) {
+    const prepared = await this.prepareCandidates([file], destination, signal);
+    if ("failures" in prepared) throw new Error(prepared.failures.map((failure) => failure.error).join("\n"));
+    const [note] = prepared.candidates;
+    const baseUrl = this.dependencies.settings.confluenceUrl;
+    const { page } = await this.planOverwrite(note, destination, reference, signal);
+    return {
+      pageId: page.id,
+      version: page.version,
+      currentTitle: page.title,
+      newTitle: note.title,
+      pageUrl: pageUrl(baseUrl, page.id, page.webui)
+    };
+  }
   async *publish(files, destination, signal, options2 = {}) {
-    var _a, _b, _c, _d;
+    var _a, _b, _c, _d, _e;
     let succeeded = 0;
     let failed = 0;
+    let claim = null;
     try {
       signal.throwIfAborted();
       const inputErrors = validateInput(files, destination, this.dependencies.settings.confluenceUrl);
@@ -4342,12 +4523,16 @@ var Publisher = class {
         yield completeEvent(files.length, 0);
         return;
       }
-      const childPaths = (_a = options2.outgoingChildPaths) != null ? _a : /* @__PURE__ */ new Set();
+      const { overwrite } = options2;
+      if (overwrite !== void 0 && prepared.candidates.length !== 1) {
+        throw new Error("Select exactly one note to overwrite a page.");
+      }
+      const childPaths = (_a = overwrite ? void 0 : options2.outgoingChildPaths) != null ? _a : /* @__PURE__ */ new Set();
       const childCandidates = prepared.candidates.filter((candidate) => childPaths.has(candidate.path));
       const preservedChildCandidates = prepared.candidates.filter(
         (candidate) => {
           var _a2;
-          return !childPaths.has(candidate.path) && ((_a2 = candidate.publication) == null ? void 0 : _a2.destinationParentPageId) !== void 0 && candidate.publication.parentPageId !== candidate.publication.destinationParentPageId;
+          return overwrite === void 0 && !childPaths.has(candidate.path) && ((_a2 = candidate.publication) == null ? void 0 : _a2.destinationParentPageId) !== void 0 && candidate.publication.parentPageId !== candidate.publication.destinationParentPageId;
         }
       );
       const initialCandidates = prepared.candidates.filter(
@@ -4368,7 +4553,13 @@ var Publisher = class {
         yield completeEvent(files.length, 0);
         return;
       }
-      const plan = await buildPublicationPlan({
+      const plan = overwrite !== void 0 ? (await this.planOverwrite(
+        initialCandidates[0],
+        destination,
+        { pageId: overwrite.pageId },
+        signal,
+        overwrite.version
+      )).plan : await buildPublicationPlan({
         baseUrl: this.dependencies.settings.confluenceUrl,
         destination,
         notes: initialCandidates,
@@ -4402,6 +4593,20 @@ var Publisher = class {
         }
         plan.pages.push(...childPlan.pages);
       }
+      const mainPage = plan.pages.find((page) => page.note.path === options2.mainPath);
+      const misplaced = await this.findMisplacedChildren(childCandidates, (_b = mainPage == null ? void 0 : mainPage.pageId) != null ? _b : null, signal);
+      if (misplaced.length > 0) {
+        for (const child of misplaced) {
+          yield {
+            type: "failed",
+            title: child.path,
+            phase: "preflight",
+            error: "This note is already published under another parent page. Publish it without the child-page option to update it in place."
+          };
+        }
+        yield completeEvent(files.length, 0);
+        return;
+      }
       const pageTitles = await this.loadPublishedPageTitles(
         plan.snapshot,
         new Set(prepared.candidates.map((candidate) => candidate.path)),
@@ -4422,7 +4627,7 @@ var Publisher = class {
           try {
             page = await this.dependencies.repository.createPage(
               plan.snapshot.spaceKey,
-              (_b = planned.parentPageId) != null ? _b : plan.snapshot.parentPageId,
+              (_c = planned.parentPageId) != null ? _c : plan.snapshot.parentPageId,
               planned.note.title,
               PLACEHOLDER_BODY,
               signal
@@ -4474,11 +4679,14 @@ var Publisher = class {
         if (planned.claimOwnership) {
           try {
             signal.throwIfAborted();
+            if (overwrite !== void 0) claim = { pageId, ownership };
             await this.dependencies.repository.setPageOwnership(pageId, ownership, signal);
           } catch (error) {
             if (isAbort(error)) throw error;
+            const remaining = claim === null ? null : await this.releaseClaim(claim);
+            claim = null;
             failed++;
-            yield resolutionFailure(planned.note.title, error);
+            yield resolutionFailure(planned.note.title, withRemainingClaim(error, remaining));
             yield completeEvent(files.length, succeeded);
             return;
           }
@@ -4532,6 +4740,7 @@ var Publisher = class {
           signal.throwIfAborted();
           const current = await this.dependencies.repository.getPage(item.pageId, signal);
           if (current === null) throw new Error(`Page ${item.pageId} disappeared.`);
+          if (overwrite !== void 0) assertStillReviewed(current, overwrite, item.planned, plan.snapshot);
           signal.throwIfAborted();
           await this.dependencies.repository.updatePage(
             item.pageId,
@@ -4540,16 +4749,17 @@ var Publisher = class {
             current.version,
             signal
           );
+          claim = null;
           const record = {
             ...plan.snapshot,
-            parentPageId: (_c = item.planned.parentPageId) != null ? _c : plan.snapshot.parentPageId,
+            parentPageId: (_d = item.planned.parentPageId) != null ? _d : plan.snapshot.parentPageId,
             destinationParentPageId: plan.snapshot.parentPageId,
             pageId: item.pageId,
             // A title-based webui link from before a rename can point to the wrong page.
             pageUrl: pageUrl(
               plan.snapshot.baseUrl,
               item.pageId,
-              current.title === item.planned.note.title ? (_d = current.webui) != null ? _d : item.webui : null
+              current.title === item.planned.note.title ? (_e = current.webui) != null ? _e : item.webui : null
             )
           };
           try {
@@ -4568,17 +4778,24 @@ var Publisher = class {
           yield { type: "page-updated", title: item.planned.note.title, pageUrl: record.pageUrl };
         } catch (error) {
           if (isAbort(error)) throw error;
+          const remaining = claim === null ? null : await this.releaseClaim(claim);
+          claim = null;
           failed++;
           yield {
             type: "failed",
             title: item.planned.note.title,
             phase: "content-update",
-            error: errorMessage(error)
+            error: errorMessage(withRemainingClaim(error, remaining))
           };
         }
       }
       yield completeEvent(files.length, succeeded);
     } catch (error) {
+      const remaining = claim === null ? null : await this.releaseClaim(claim);
+      if (remaining !== null) {
+        failed++;
+        yield { type: "failed", title: null, phase: "page-resolution", error: remaining };
+      }
       if (isAbort(error)) {
         yield { type: "cancelled", succeeded, failed };
         return;
@@ -4586,6 +4803,58 @@ var Publisher = class {
       failed++;
       yield { type: "failed", title: null, phase: "preflight", error: errorMessage(error) };
       yield completeEvent(files.length, succeeded);
+    }
+  }
+  async planOverwrite(note, destination, reference, signal, expectedVersion) {
+    const result = await planOverwrite({
+      baseUrl: this.dependencies.settings.confluenceUrl,
+      destination,
+      note,
+      reference,
+      signal,
+      expectedVersion,
+      repository: this.dependencies.repository
+    });
+    const others = (await this.dependencies.notes.findNotesForPage(result.page.id, result.plan.snapshot)).filter((path) => path !== note.path);
+    signal.throwIfAborted();
+    if (others.length > 0) {
+      throw new Error(`Page "${result.page.title}" is already recorded in the note "${others.join('", "')}".`);
+    }
+    return result;
+  }
+  /**
+   * Finds children whose existing page is not under the main page. Without this check the
+   * child plan would reject them only after the main page had been created.
+   */
+  async findMisplacedChildren(children, mainPageId, signal) {
+    var _a, _b, _c;
+    const misplaced = [];
+    for (const child of children) {
+      const savedPageId = (_c = (_a = child.publication) == null ? void 0 : _a.pageId) != null ? _c : (_b = child.legacyPublication) == null ? void 0 : _b.pageId;
+      if (savedPageId === void 0) continue;
+      signal.throwIfAborted();
+      const page = await this.dependencies.repository.getPage(savedPageId, signal);
+      if (page !== null && page.parentPageId !== mainPageId) misplaced.push(child);
+    }
+    return misplaced;
+  }
+  /**
+   * Undoes the claim of an overwrite that did not replace the page body, so the page is not
+   * left managed by a note that has no record of it. Returns a message if the claim remains.
+   */
+  async releaseClaim(claim) {
+    const cleanup = createCleanupSignal();
+    const { repository } = this.dependencies;
+    try {
+      const page = await repository.getPage(claim.pageId, cleanup.signal);
+      if (page !== null && sameOwnership(page.ownership, claim.ownership)) {
+        await repository.deletePageOwnership(claim.pageId, cleanup.signal);
+      }
+      return null;
+    } catch (error) {
+      return `Page ${claim.pageId} is still marked as managed by this note (${errorMessage(error)}). Run the overwrite command again to finish or retry.`;
+    } finally {
+      cleanup.dispose();
     }
   }
   async buildChildPlan(children, destination, snapshot, parentPageId, signal) {
@@ -4669,6 +4938,22 @@ var Publisher = class {
     }
   }
 };
+function assertStillReviewed(page, reviewed, planned, snapshot) {
+  var _a;
+  if (page.version !== reviewed.version || page.spaceKey !== snapshot.spaceKey || page.parentPageId !== ((_a = planned.parentPageId) != null ? _a : snapshot.parentPageId) || !sameOwnership(page.ownership, {
+    schemaVersion: 1,
+    destinationId: snapshot.destinationId,
+    sourcePath: planned.note.path
+  })) {
+    throw new Error(`Page "${page.title}" was edited or moved while publishing. Its body was not replaced. Review the page again.`);
+  }
+}
+function sameOwnership(left, right) {
+  return (left == null ? void 0 : left.schemaVersion) === right.schemaVersion && left.destinationId === right.destinationId && left.sourcePath === right.sourcePath;
+}
+function withRemainingClaim(error, remaining) {
+  return remaining === null ? error : new Error(`${errorMessage(error)} ${remaining}`);
+}
 function isPublishedPage(sourcePath, record, page, destination) {
   var _a;
   return page.id === record.pageId && page.spaceKey === destination.spaceKey && page.parentPageId === record.parentPageId && ((_a = page.ownership) == null ? void 0 : _a.schemaVersion) === 1 && page.ownership.destinationId === destination.destinationId && page.ownership.sourcePath === sourcePath;
@@ -4780,6 +5065,9 @@ var ConfluenceRepository = class {
       throw error;
     }
     if (!isPageResponse(response)) throw new Error("Confluence returned an invalid page response.");
+    if (response.type !== void 0 && response.type !== "page") {
+      throw new Error(`Confluence content ${pageId} is a ${response.type}, not a page.`);
+    }
     const ownership = await this.fetchOwnership(pageId, signal);
     return resolvePage(response, ownership);
   }
@@ -4847,6 +5135,13 @@ var ConfluenceRepository = class {
       path: `/rest/api/content/${encodeURIComponent(pageId)}/property`,
       body: JSON.stringify({ key: PAGE_OWNERSHIP_PROPERTY, value: ownership }),
       headers: { "Content-Type": "application/json" },
+      signal
+    });
+  }
+  async deletePageOwnership(pageId, signal) {
+    await this.transport.requestEmpty({
+      method: "DELETE",
+      path: `/rest/api/content/${encodeURIComponent(pageId)}/property/${encodeURIComponent(PAGE_OWNERSHIP_PROPERTY)}`,
       signal
     });
   }
@@ -5009,6 +5304,7 @@ function pageCollection(value, isItem, itemName) {
 }
 function isPageResponse(value) {
   if (!isRecord4(value) || typeof value.id !== "string" || value.id.length === 0 || typeof value.title !== "string" || !isRecord4(value.version) || typeof value.version.number !== "number" || !Number.isSafeInteger(value.version.number)) return false;
+  if (value.type !== void 0 && typeof value.type !== "string") return false;
   if (value.space !== void 0 && (!isRecord4(value.space) || typeof value.space.key !== "string")) return false;
   if (value.ancestors !== void 0 && (!Array.isArray(value.ancestors) || !value.ancestors.every((ancestor) => isRecord4(ancestor) && typeof ancestor.id === "string"))) return false;
   return true;
@@ -5115,6 +5411,18 @@ var ConfluenceCloudRepository = class extends ConfluenceRepository {
       signal
     });
   }
+  async deletePageOwnership(pageId, signal) {
+    const property = await this.fetchOwnershipProperty(pageId, signal);
+    if (property === void 0) return;
+    if (typeof property.id !== "string" || property.id.length === 0) {
+      throw new Error("Confluence returned an invalid content property response.");
+    }
+    await this.transport.requestEmpty({
+      method: "DELETE",
+      path: `/api/v2/pages/${encodeURIComponent(pageId)}/properties/${encodeURIComponent(property.id)}`,
+      signal
+    });
+  }
   /**
    * Moves the page to the trash, then tries to purge it so rolled-back placeholders do
    * not accumulate there. Purging needs space admin permission and may hit the rollback
@@ -5166,6 +5474,10 @@ var ConfluenceCloudRepository = class extends ConfluenceRepository {
     return attachments;
   }
   async fetchCloudOwnership(pageId, signal) {
+    const property = await this.fetchOwnershipProperty(pageId, signal);
+    return property === void 0 ? null : parseOwnershipProperty(pageId, property);
+  }
+  async fetchOwnershipProperty(pageId, signal) {
     const query = new URLSearchParams({ key: PAGE_OWNERSHIP_PROPERTY });
     let response;
     try {
@@ -5175,12 +5487,11 @@ var ConfluenceCloudRepository = class extends ConfluenceRepository {
         signal
       });
     } catch (error) {
-      if (error instanceof TransportError && error.status === 404) return null;
+      if (error instanceof TransportError && error.status === 404) return void 0;
       throw error;
     }
     const collection = cloudCollection(response, isRecord4, "content property");
-    const property = collection.results.find((item) => item.key === PAGE_OWNERSHIP_PROPERTY);
-    return property === void 0 ? null : parseOwnershipProperty(pageId, property);
+    return collection.results.find((item) => item.key === PAGE_OWNERSHIP_PROPERTY);
   }
   async spaceIdForKey(spaceKey, signal) {
     const cached = this.spaceIdsByKey.get(spaceKey);
@@ -5315,7 +5626,7 @@ function createConfluenceConnection(settings, createTransport = (options2) => ne
 }
 
 // src/main.ts
-var ConfluencePublisherPlugin = class extends import_obsidian7.Plugin {
+var ConfluencePublisherPlugin = class extends import_obsidian8.Plugin {
   constructor() {
     super(...arguments);
     this.settings = DEFAULT_SETTINGS;
@@ -5351,6 +5662,19 @@ var ConfluencePublisherPlugin = class extends import_obsidian7.Plugin {
       }
     });
     this.addCommand({
+      id: "overwrite-existing",
+      name: "Overwrite existing Confluence page with current note",
+      checkCallback: (checking) => {
+        const file = this.app.workspace.getActiveFile();
+        if (file === null || file.extension.toLowerCase() !== "md") return false;
+        if (!checking) this.selectDestination((dest) => {
+          const picker = new OverwriteTargetModal(this.app, file.path, dest, (reference, signal) => this.reviewOverwrite(dest, file, reference, picker, signal));
+          picker.open();
+        });
+        return true;
+      }
+    });
+    this.addCommand({
       id: "update-published",
       name: "Update already published notes",
       callback: () => this.selectDestination((dest) => this.reviewPublish(dest))
@@ -5366,14 +5690,14 @@ var ConfluencePublisherPlugin = class extends import_obsidian7.Plugin {
   }
   selectDestination(onChoose) {
     if (this.activePublish !== null) {
-      new import_obsidian7.Notice("A Confluence publish is already running.");
+      new import_obsidian8.Notice("A Confluence publish is already running.");
       return;
     }
     const destinations = this.settings.destinations.filter(
       (destination) => validateDestination(destination).length === 0
     );
     if (destinations.length === 0) {
-      new import_obsidian7.Notice("Please configure a complete Confluence destination in settings.");
+      new import_obsidian8.Notice("Please configure a complete Confluence destination in settings.");
       return;
     }
     if (destinations.length === 1) {
@@ -5385,7 +5709,7 @@ var ConfluencePublisherPlugin = class extends import_obsidian7.Plugin {
   async reviewPublish(target, selection, picker) {
     var _a;
     if (this.preparingReview || this.activePublish) {
-      new import_obsidian7.Notice("A Confluence publish is already in progress.");
+      new import_obsidian8.Notice("A Confluence publish is already in progress.");
       return;
     }
     this.preparingReview = true;
@@ -5394,17 +5718,10 @@ var ConfluencePublisherPlugin = class extends import_obsidian7.Plugin {
       const errors = validateDestination(destination);
       if (selection) errors.push(...validatePublishFiles(selection.files));
       if (errors.length) {
-        new import_obsidian7.Notice(errors.join("\n"));
+        new import_obsidian8.Notice(errors.join("\n"));
         return;
       }
-      const connection = createConfluenceConnection(this.settings);
-      const notes = new ObsidianNoteRepository(this.app);
-      const publisher = new Publisher({
-        notes,
-        repository: connection.repository,
-        // Publication records and page links use the site URL, never the API gateway.
-        settings: { ...this.settings, confluenceUrl: connection.siteUrl }
-      });
+      const { siteUrl, notes, publisher } = this.createPublisher();
       const options2 = {
         mainPath: (_a = selection == null ? void 0 : selection.mainFile) == null ? void 0 : _a.path,
         outgoingChildPaths: selection == null ? void 0 : selection.outgoingChildPaths
@@ -5412,23 +5729,57 @@ var ConfluencePublisherPlugin = class extends import_obsidian7.Plugin {
       const files = await notes.prepareReview(destination.id, selection == null ? void 0 : selection.files);
       if (picker && !picker.containerEl.isConnected) return;
       if (!files.length) {
-        new import_obsidian7.Notice("No notes are published to this destination.");
+        new import_obsidian8.Notice("No notes are published to this destination.");
         return;
       }
-      const review = { site: connection.siteUrl, destination, files, options: options2, canGoBack: !!picker };
+      const review = { site: siteUrl, destination, files, options: options2, canGoBack: !!picker };
       new PublishReviewModal(this.app, review, () => {
         picker == null ? void 0 : picker.close();
         void this.runPublish(review, publisher);
       }).open();
     } catch (error) {
-      new import_obsidian7.Notice(error instanceof Error ? error.message : String(error));
+      new import_obsidian8.Notice(error instanceof Error ? error.message : String(error));
     } finally {
       this.preparingReview = false;
     }
   }
+  /** Throws a user-facing error, which the page input dialog shows next to the input. */
+  async reviewOverwrite(target, file, input, picker, signal) {
+    if (this.preparingReview || this.activePublish) {
+      throw new Error("A Confluence publish is already in progress.");
+    }
+    this.preparingReview = true;
+    try {
+      const destination = { ...target };
+      const { siteUrl, notes, publisher } = this.createPublisher();
+      const reference = parsePageReference(input, siteUrl);
+      const files = await notes.prepareReview(destination.id, [file]);
+      const overwrite = await publisher.inspectOverwrite(files[0], destination, reference, signal);
+      if (signal.aborted) return;
+      const options2 = { overwrite: { pageId: overwrite.pageId, version: overwrite.version } };
+      const review = { site: siteUrl, destination, files, options: options2, canGoBack: true, overwrite };
+      new PublishReviewModal(this.app, review, () => {
+        picker.close();
+        void this.runPublish(review, publisher);
+      }).open();
+    } finally {
+      this.preparingReview = false;
+    }
+  }
+  createPublisher() {
+    const { siteUrl, repository } = createConfluenceConnection(this.settings);
+    const notes = new ObsidianNoteRepository(this.app);
+    const publisher = new Publisher({
+      notes,
+      repository,
+      // Publication records and page links use the site URL, never the API gateway.
+      settings: { ...this.settings, confluenceUrl: siteUrl }
+    });
+    return { siteUrl, notes, publisher };
+  }
   async runPublish({ files, destination, options: options2 }, publisher) {
     if (this.activePublish !== null) {
-      new import_obsidian7.Notice("A Confluence publish is already running.");
+      new import_obsidian8.Notice("A Confluence publish is already running.");
       return;
     }
     const controller = new AbortController();
@@ -5441,7 +5792,7 @@ var ConfluencePublisherPlugin = class extends import_obsidian7.Plugin {
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      new import_obsidian7.Notice(`Publishing failed: ${message}`);
+      new import_obsidian8.Notice(`Publishing failed: ${message}`);
       progressModal.handleEvent({
         type: "failed",
         title: null,

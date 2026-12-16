@@ -5,8 +5,9 @@ import {
 	readPublication,
 	writePublication as updatePublicationFrontmatter,
 } from '../domain/publication-metadata';
+import { isUrlWithinBase } from '../domain/publication-planner';
 import {
-	isSameDestination,
+	isSamePublicationDestination,
 	type DestinationSnapshot,
 	type NoteInput,
 	type PublicationRecord,
@@ -36,6 +37,8 @@ export interface NoteRepository {
 		title: string;
 		record: PublicationRecord;
 	}>>;
+	/** Paths of notes whose saved or legacy record points to this page at the destination. */
+	findNotesForPage(pageId: string, destination: DestinationSnapshot): Promise<string[]>;
 	resolveLink(target: string, sourcePath: string): string | null;
 	readBinary(path: string): Promise<ArrayBuffer>;
 	writePublication(file: NoteFileRef, record: PublicationRecord): Promise<void>;
@@ -119,11 +122,27 @@ export class ObsidianNoteRepository implements NoteRepository {
 			const note = await this.readForVaultScan(file);
 			if (note === null) continue;
 			const record = readPublication(note.frontmatter, destination.destinationId);
-			if (record !== null && isSameDestination(record, destination)) {
+			if (record !== null && isSamePublicationDestination(record, destination)) {
 				published.push({ path: note.path, title: resolveNoteTitle(note, titleSource), record });
 			}
 		}
 		return published;
+	}
+
+	async findNotesForPage(pageId: string, destination: DestinationSnapshot): Promise<string[]> {
+		const paths: string[] = [];
+		for (const file of this.listMarkdownFiles()) {
+			const note = await this.readForVaultScan(file);
+			if (note === null) continue;
+			const record = readPublication(note.frontmatter, destination.destinationId);
+			const legacy = record === null ? readLegacyPublication(note.frontmatter) : null;
+			const matches = record !== null
+				? record.pageId === pageId
+				: legacy?.pageId === pageId
+					&& (legacy.pageUrl === null || isUrlWithinBase(legacy.pageUrl, destination.baseUrl));
+			if (matches) paths.push(note.path);
+		}
+		return paths;
 	}
 
 	async prepareReview(destinationId: string, selection?: TFile[]): Promise<ReviewedNote[]> {

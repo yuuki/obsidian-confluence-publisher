@@ -372,4 +372,18 @@ describe('ConfluenceCloudRepository', () => {
     await expect(repository.putAttachment('5', 'a.png', new ArrayBuffer(1), 'image/png', signal()))
       .rejects.toThrow('different Cloud site');
   });
+
+  it('deletes the ownership property by its ID and nothing when it is absent', async () => {
+    const transport = fakeTransport([
+      { results: [{ id: '77', key: 'obsidian-confluence-publisher', value: OWNERSHIP }] },
+      { results: [] },
+    ]);
+    const repository = new ConfluenceCloudRepository(transport, BASE_URL);
+
+    await repository.deletePageOwnership('500', signal());
+    await repository.deletePageOwnership('501', signal());
+
+    expect(requests(transport, 'requestEmpty').map((request) => `${request.method} ${request.path}`))
+      .toEqual(['DELETE /api/v2/pages/500/properties/77']);
+  });
 });
