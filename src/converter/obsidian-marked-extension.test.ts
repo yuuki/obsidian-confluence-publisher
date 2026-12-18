@@ -131,12 +131,29 @@ describe('Obsidian marked extension', () => {
 		expect(topLevelCallouts[1].raw).toBe('> [!WARNING]');
 	});
 
-	it('does not close a callout fence with a tab after the delimiter', () => {
+	it('closes a callout fence before an adjacent callout even with a trailing tab', () => {
 		const markdown = [
 			'> [!NOTE] Code',
 			'> ```md',
 			'> [[InsideCode]] ![[inside.png]]',
 			'> ```\t',
+			'> [!WARNING]',
+			'> [[AfterCode]]',
+		].join('\n');
+
+		const walked = walkObsidianTokens(parseObsidianMarkdown(markdown).tokens);
+
+		expect(walked.callouts).toMatchObject([{ calloutType: 'NOTE' }, { calloutType: 'WARNING' }]);
+		expect(walked.wikilinks).toMatchObject([{ target: 'AfterCode' }]);
+		expect(walked.images).toEqual([]);
+	});
+
+	it('does not close a callout fence with mixed delimiters', () => {
+		const markdown = [
+			'> [!NOTE] Code',
+			'> ```md',
+			'> [[InsideCode]] ![[inside.png]]',
+			'> ```~',
 			'> [!WARNING]',
 			'> ```',
 			'> [[AfterCode]]',
@@ -149,8 +166,8 @@ describe('Obsidian marked extension', () => {
 		expect(walked.wikilinks).toMatchObject([{ target: 'AfterCode' }]);
 		expect(walked.images).toEqual([]);
 		const code = findToken(walked.callouts[0].tokens, 'code') as Tokens.Code;
-		expect(code.raw).toContain('```\t\n[!WARNING]');
-		expect(code.text).toContain('```\t\n[!WARNING]');
+		expect(code.raw).toContain('```~\n[!WARNING]');
+		expect(code.text).toContain('```~\n[!WARNING]');
 	});
 
 	it('parses fold markers, omitted titles, and an empty body at EOF', () => {

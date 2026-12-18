@@ -49,8 +49,10 @@ Then enable **Confluence Publisher** in Obsidian's Community plugins settings.
 
 ### Build from source
 
+Use Node.js 24 LTS and npm.
+
 ```bash
-npm install
+npm ci
 npm run build
 ```
 

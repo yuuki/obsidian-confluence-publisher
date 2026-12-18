@@ -4,6 +4,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with th
 
 ## Commands
 
+Use Node.js 24 LTS and install dependencies with `npm ci`.
+
 ```bash
 npm run dev        # Watch-mode bundle
 npm run build      # Production bundle to main.js

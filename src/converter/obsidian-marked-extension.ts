@@ -48,9 +48,8 @@ function openingFence(line: string): MarkdownFence | null {
 }
 
 function closesFence(line: string, fence: MarkdownFence): boolean {
-	const candidate = line.replace(/^ {0,3}/, '');
-	return candidate.startsWith(fence.delimiter)
-		&& /^[~`]* *$/.test(candidate.slice(fence.delimiter.length));
+	const match = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
+	return match !== null && match[1].startsWith(fence.delimiter);
 }
 
 const calloutExtension: TokenizerAndRendererExtension = {

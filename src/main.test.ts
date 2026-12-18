@@ -21,7 +21,11 @@ vi.mock('obsidian', async () => ({
 }));
 
 vi.mock('./ui/file-select-modal', () => ({
-	FileSelectModal: vi.fn(() => ({ open() {}, close() {}, containerEl: { isConnected: true } })),
+	FileSelectModal: vi.fn(class {
+		containerEl = { isConnected: true };
+		open() {}
+		close() {}
+	}),
 }));
 vi.mock('./ui/publish-review-modal');
 vi.mock('./ui/overwrite-target-modal');
