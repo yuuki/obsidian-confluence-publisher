@@ -4,6 +4,9 @@ var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __typeError = (msg) => {
+  throw TypeError(msg);
+};
 var __defNormalProp = (obj, key, value) => key in obj ? __defProp(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
 var __export = (target, all) => {
   for (var name in all)
@@ -27,6 +30,19 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 ));
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "symbol" ? key + "" : key, value);
+var __accessCheck = (obj, member, msg) => member.has(obj) || __typeError("Cannot " + msg);
+var __privateGet = (obj, member, getter) => (__accessCheck(obj, member, "read from private field"), getter ? getter.call(obj) : member.get(obj));
+var __privateAdd = (obj, member, value) => member.has(obj) ? __typeError("Cannot add the same private member more than once") : member instanceof WeakSet ? member.add(obj) : member.set(obj, value);
+var __privateSet = (obj, member, value, setter) => (__accessCheck(obj, member, "write to private field"), setter ? setter.call(obj, value) : member.set(obj, value), value);
+var __privateMethod = (obj, member, method) => (__accessCheck(obj, member, "access private method"), method);
+var __privateWrapper = (obj, member, setter, getter) => ({
+  set _(value) {
+    __privateSet(obj, member, value, setter);
+  },
+  get _() {
+    return __privateGet(obj, member, getter);
+  }
+});
 
 // src/main.ts
 var main_exports = {};
@@ -175,12 +191,12 @@ function validateConfluenceBaseUrl(value) {
   return url;
 }
 var NodeHttpTransport = class {
-  constructor(options2) {
-    var _a, _b;
-    this.baseUrl = validateConfluenceBaseUrl(options2.baseUrl);
-    this.headers = { ...options2.headers };
-    this.timeoutMs = (_a = options2.timeoutMs) != null ? _a : DEFAULT_TIMEOUT_MS;
-    this.maxResponseBytes = (_b = options2.maxResponseBytes) != null ? _b : DEFAULT_MAX_RESPONSE_BYTES;
+  constructor(options) {
+    var _a4, _b;
+    this.baseUrl = validateConfluenceBaseUrl(options.baseUrl);
+    this.headers = { ...options.headers };
+    this.timeoutMs = (_a4 = options.timeoutMs) != null ? _a4 : DEFAULT_TIMEOUT_MS;
+    this.maxResponseBytes = (_b = options.maxResponseBytes) != null ? _b : DEFAULT_MAX_RESPONSE_BYTES;
     if (!Number.isSafeInteger(this.maxResponseBytes) || this.maxResponseBytes <= 0) {
       throw new TransportError(
         "invalid-options",
@@ -195,8 +211,8 @@ var NodeHttpTransport = class {
     return this.request(request, false);
   }
   request(request, expectJson) {
-    var _a;
-    if ((_a = request.signal) == null ? void 0 : _a.aborted) {
+    var _a4;
+    if ((_a4 = request.signal) == null ? void 0 : _a4.aborted) {
       return Promise.reject(new TransportError("aborted", "Confluence request was cancelled."));
     }
     let url;
@@ -213,13 +229,13 @@ var NodeHttpTransport = class {
       );
     }
     return new Promise((resolve, reject) => {
-      var _a2;
+      var _a5;
       let settled = false;
       let timer;
       const cleanup = () => {
-        var _a3;
+        var _a6;
         if (timer !== void 0) clearTimeout(timer);
-        (_a3 = request.signal) == null ? void 0 : _a3.removeEventListener("abort", abort);
+        (_a6 = request.signal) == null ? void 0 : _a6.removeEventListener("abort", abort);
       };
       const succeed = (value) => {
         if (settled) return;
@@ -245,9 +261,9 @@ var NodeHttpTransport = class {
         method: request.method,
         headers
       }, (response) => {
-        var _a3;
+        var _a6;
         const chunks = [];
-        const status = (_a3 = response.statusCode) != null ? _a3 : 0;
+        const status = (_a6 = response.statusCode) != null ? _a6 : 0;
         let receivedBytes = 0;
         const failResponseTooLarge = () => {
           if (settled) return;
@@ -280,7 +296,7 @@ var NodeHttpTransport = class {
           return;
         }
         response.once("end", () => {
-          var _a4;
+          var _a7;
           if (settled) return;
           const body = Buffer.concat(chunks).toString("utf8");
           if (status >= 300 && status < 400) {
@@ -305,7 +321,7 @@ var NodeHttpTransport = class {
             succeed(void 0);
             return;
           }
-          const contentType = String((_a4 = response.headers["content-type"]) != null ? _a4 : "");
+          const contentType = String((_a7 = response.headers["content-type"]) != null ? _a7 : "");
           if (!isJsonContentType(contentType)) {
             fail(new TransportError(
               "content-type",
@@ -328,7 +344,7 @@ var NodeHttpTransport = class {
       req.once("error", () => {
         fail(new TransportError("network", "Confluence request failed at the network layer."));
       });
-      (_a2 = request.signal) == null ? void 0 : _a2.addEventListener("abort", abort, { once: true });
+      (_a5 = request.signal) == null ? void 0 : _a5.addEventListener("abort", abort, { once: true });
       timer = setTimeout(() => {
         fail(new TransportError("timeout", "Confluence request timed out."));
         req.destroy();
@@ -396,7 +412,7 @@ function sanitizeDiagnostic(value, headers) {
   );
 }
 function collectCredentialSecrets(headers) {
-  var _a, _b;
+  var _a4, _b;
   const secrets = [];
   for (const [name, value] of Object.entries(headers)) {
     const lowerName = name.toLowerCase();
@@ -414,7 +430,7 @@ function collectCredentialSecrets(headers) {
     if (lowerName !== "authorization" && lowerName !== "proxy-authorization") continue;
     secrets.push(value);
     const match = /^\s*(\S+)(?:\s+([\s\S]+))?$/.exec(value);
-    const scheme = (_a = match == null ? void 0 : match[1]) == null ? void 0 : _a.toLowerCase();
+    const scheme = (_a4 = match == null ? void 0 : match[1]) == null ? void 0 : _a4.toLowerCase();
     const credential = (_b = match == null ? void 0 : match[2]) == null ? void 0 : _b.trim();
     if (!credential) continue;
     secrets.push(credential);
@@ -652,7 +668,7 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
     this.renderDestinations();
     new import_obsidian.Setting(containerEl).addButton(
       (btn) => btn.setButtonText("Add destination").setCta().onClick(async () => {
-        var _a, _b, _c;
+        var _a4, _b, _c;
         this.plugin.settings.destinations.push({
           id: (0, import_crypto2.randomUUID)(),
           label: "",
@@ -661,7 +677,7 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
         });
         await this.plugin.saveData(this.plugin.settings);
         this.renderDestinations();
-        (_c = (_b = (_a = this.destinationsContainerEl) == null ? void 0 : _a.lastElementChild) == null ? void 0 : _b.querySelector("input")) == null ? void 0 : _c.focus();
+        (_c = (_b = (_a4 = this.destinationsContainerEl) == null ? void 0 : _a4.lastElementChild) == null ? void 0 : _b.querySelector("input")) == null ? void 0 : _c.focus();
       })
     );
   }
@@ -800,10 +816,10 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
     if (this.plugin.settings.cloudTokenType === "scoped") this.renderCloudIdField(containerEl);
   }
   updateCloudIdHint() {
-    var _a;
+    var _a4;
     const settings = this.plugin.settings;
     const mismatch = settings.cloudId !== "" && settings.cloudIdSite !== cloudSiteOrigin(settings);
-    (_a = this.cloudIdSetting) == null ? void 0 : _a.setDesc(mismatch ? `This Cloud ID was set for ${settings.cloudIdSite || "another site"}. Press Detect or re-enter it for the URL above.` : "Identifies your site on the API gateway. Detect reads it from the site URL above.");
+    (_a4 = this.cloudIdSetting) == null ? void 0 : _a4.setDesc(mismatch ? `This Cloud ID was set for ${settings.cloudIdSite || "another site"}. Press Detect or re-enter it for the URL above.` : "Identifies your site on the API gateway. Detect reads it from the site URL above.");
   }
   renderCloudIdField(containerEl) {
     const settings = this.plugin.settings;
@@ -893,8 +909,8 @@ var RemoveDestinationModal = class extends import_obsidian.Modal {
 // src/domain/publication.ts
 var PAGE_OWNERSHIP_PROPERTY = "obsidian-confluence-publisher";
 function publicationTitle(note, page) {
-  var _a;
-  const lastTitle = ((_a = note.publication) == null ? void 0 : _a.pageId) === page.id ? note.publication.pageTitle : void 0;
+  var _a4;
+  const lastTitle = ((_a4 = note.publication) == null ? void 0 : _a4.pageId) === page.id ? note.publication.pageTitle : void 0;
   return page.title === lastTitle ? note.title : page.title;
 }
 function normalizeBaseUrl(value) {
@@ -909,15 +925,15 @@ function destinationSnapshot(baseUrl, destination) {
   };
 }
 function isSamePublicationDestination(record, destination) {
-  var _a;
-  return record.destinationId === destination.destinationId && normalizeBaseUrl(record.baseUrl) === normalizeBaseUrl(destination.baseUrl) && record.spaceKey === destination.spaceKey && ((_a = record.destinationParentPageId) != null ? _a : record.parentPageId) === destination.parentPageId;
+  var _a4;
+  return record.destinationId === destination.destinationId && normalizeBaseUrl(record.baseUrl) === normalizeBaseUrl(destination.baseUrl) && record.spaceKey === destination.spaceKey && ((_a4 = record.destinationParentPageId) != null ? _a4 : record.parentPageId) === destination.parentPageId;
 }
 
 // src/domain/publication-planner.ts
 async function buildPublicationPlan(input) {
-  var _a;
+  var _a4;
   const { snapshot, issues: localIssues } = validatePublicationPlanInput(input.baseUrl, input.destination, input.notes);
-  const parentPageId = (_a = input.parentPageId) != null ? _a : snapshot.parentPageId;
+  const parentPageId = (_a4 = input.parentPageId) != null ? _a4 : snapshot.parentPageId;
   if (localIssues.length > 0) return { ok: false, issues: localIssues };
   const pages = [];
   const remoteIssues = [];
@@ -935,7 +951,7 @@ function validatePublicationPlanInput(baseUrl, destination, notes) {
   return { snapshot, issues: validateLocalInput(snapshot, notes) };
 }
 function validateLocalInput(snapshot, notes) {
-  var _a;
+  var _a4;
   const issues = [];
   if (snapshot.spaceKey === "" || snapshot.parentPageId === "") {
     issues.push({
@@ -948,8 +964,8 @@ function validateLocalInput(snapshot, notes) {
   issues.push(...collectDuplicates(
     notes,
     (note) => {
-      var _a2;
-      return (_a2 = savedPageId(note)) != null ? _a2 : "";
+      var _a5;
+      return (_a5 = savedPageId(note)) != null ? _a5 : "";
     },
     "duplicate-page-id",
     "Duplicate Confluence page ID"
@@ -971,7 +987,7 @@ function validateLocalInput(snapshot, notes) {
         message: "The saved publication destination does not match the selected destination."
       });
     }
-    const legacyPageUrl = (_a = note.legacyPublication) == null ? void 0 : _a.pageUrl;
+    const legacyPageUrl = (_a4 = note.legacyPublication) == null ? void 0 : _a4.pageUrl;
     if (legacyPageUrl !== null && legacyPageUrl !== void 0 && !isUrlWithinBase(legacyPageUrl, snapshot.baseUrl)) {
       issues.push({
         code: "destination-mismatch",
@@ -983,16 +999,16 @@ function validateLocalInput(snapshot, notes) {
   return issues;
 }
 function savedPageId(note) {
-  var _a, _b, _c, _d;
-  return (_d = (_c = (_a = note.publication) == null ? void 0 : _a.pageId) != null ? _c : (_b = note.legacyPublication) == null ? void 0 : _b.pageId) != null ? _d : null;
+  var _a4, _b, _c, _d;
+  return (_d = (_c = (_a4 = note.publication) == null ? void 0 : _a4.pageId) != null ? _c : (_b = note.legacyPublication) == null ? void 0 : _b.pageId) != null ? _d : null;
 }
 function duplicateTitles(pages) {
   const titles = new Map(pages.map(({ note, title }) => [note, title.trim()]));
   return collectDuplicates(
     [...titles.keys()],
     (note) => {
-      var _a;
-      return (_a = titles.get(note)) != null ? _a : "";
+      var _a4;
+      return (_a4 = titles.get(note)) != null ? _a4 : "";
     },
     "duplicate-title",
     "Duplicate publication title"
@@ -1112,7 +1128,7 @@ function isExpectedOwnership(ownership, destinationId, sourcePath) {
 
 // src/domain/overwrite-target.ts
 function parsePageReference(input, siteUrl) {
-  var _a, _b;
+  var _a4, _b;
   const value = input.trim();
   if (/^\d+$/.test(value)) return { pageId: value };
   let url;
@@ -1125,7 +1141,7 @@ function parsePageReference(input, siteUrl) {
     throw new Error(`The page URL must belong to ${siteUrl}.`);
   }
   const path = url.pathname.slice(new URL(siteUrl).pathname.replace(/\/+$/, "").length);
-  const pageId = (_b = url.searchParams.get("pageId")) != null ? _b : (_a = /^\/spaces\/[^/]+\/pages\/(?:edit(?:-v2)?\/)?(\d+)(?:\/|$)/.exec(path)) == null ? void 0 : _a[1];
+  const pageId = (_b = url.searchParams.get("pageId")) != null ? _b : (_a4 = /^\/spaces\/[^/]+\/pages\/(?:edit(?:-v2)?\/)?(\d+)(?:\/|$)/.exec(path)) == null ? void 0 : _a4[1];
   if (pageId && /^\d+$/.test(pageId)) return { pageId };
   const display = /^\/display\/([^/]+)\/([^/]+)\/?$/.exec(path);
   const spaceKey = display ? decodeSegment(display[1]) : url.searchParams.get("spaceKey");
@@ -1134,7 +1150,7 @@ function parsePageReference(input, siteUrl) {
   throw new Error("No page ID was found in the URL. Enter the numeric page ID instead.");
 }
 async function planOverwrite(input) {
-  var _a, _b, _c;
+  var _a4, _b, _c;
   const { note, repository, signal } = input;
   const { snapshot, issues } = validatePublicationPlanInput(input.baseUrl, input.destination, [note]);
   if (issues.length > 0) throw new Error(issues.map((issue) => issue.message).join("\n"));
@@ -1155,7 +1171,7 @@ async function planOverwrite(input) {
   if (input.expectedVersion !== void 0 && page.version !== input.expectedVersion) {
     throw new Error(`Page "${page.title}" was edited after you reviewed it. Review the page again.`);
   }
-  const savedPageId2 = (_c = (_a = note.publication) == null ? void 0 : _a.pageId) != null ? _c : (_b = note.legacyPublication) == null ? void 0 : _b.pageId;
+  const savedPageId2 = (_c = (_a4 = note.publication) == null ? void 0 : _a4.pageId) != null ? _c : (_b = note.legacyPublication) == null ? void 0 : _b.pageId;
   if (savedPageId2 !== void 0 && savedPageId2 !== page.id && await repository.getPage(savedPageId2, signal) !== null) {
     throw new Error(`This note is already published to page ${savedPageId2} at this destination. Overwriting another page would leave that page unmanaged.`);
   }
@@ -1303,13 +1319,13 @@ var FileSelectModal = class extends import_obsidian2.Modal {
     this.onSubmit = onSubmit;
   }
   onOpen() {
-    var _a;
+    var _a4;
     const { contentEl } = this;
     labelDialog(this, "Select notes to publish");
     contentEl.addClass("confluence-file-select");
     contentEl.createEl("style", { text: STYLES });
     const { current, outgoing, backlinks } = this.getNotes();
-    const mainFile = (_a = current[0]) != null ? _a : null;
+    const mainFile = (_a4 = current[0]) != null ? _a4 : null;
     const selected = new Set(current);
     const search = contentEl.createEl("input", {
       type: "search",
@@ -1317,13 +1333,13 @@ var FileSelectModal = class extends import_obsidian2.Modal {
       placeholder: "Filter current and linked notes by name or path"
     });
     search.setAttribute("aria-label", search.placeholder);
-    const list2 = contentEl.createDiv({ cls: "confluence-file-list" });
+    const list = contentEl.createDiv({ cls: "confluence-file-list" });
     const sections = [
-      this.renderSection(list2, "Current note", current, selected, refresh),
-      this.renderSection(list2, "Outgoing links", outgoing, selected, refresh),
-      this.renderSection(list2, "Backlinks", backlinks, selected, refresh)
+      this.renderSection(list, "Current note", current, selected, refresh),
+      this.renderSection(list, "Outgoing links", outgoing, selected, refresh),
+      this.renderSection(list, "Backlinks", backlinks, selected, refresh)
     ];
-    const empty = list2.createDiv({ cls: "confluence-empty-state" });
+    const empty = list.createDiv({ cls: "confluence-empty-state" });
     const option = contentEl.createEl("label", { cls: "confluence-child-pages-option" });
     option.hidden = !mainFile || !outgoing.length;
     const childPages = option.createEl("input", { type: "checkbox" });
@@ -1365,18 +1381,18 @@ var FileSelectModal = class extends import_obsidian2.Modal {
   }
   // Snapshot the graph once so search, selection and child placement use the same links.
   getNotes() {
-    var _a;
+    var _a4;
     const active = this.app.workspace.getActiveFile();
     const links = this.app.metadataCache.resolvedLinks;
     const resolve = (paths) => paths.map((path) => this.app.vault.getAbstractFileByPath(path)).filter((file) => file instanceof import_obsidian2.TFile);
     return groupNotes(
       active,
-      active ? resolve(Object.keys((_a = links[active.path]) != null ? _a : {})) : [],
+      active ? resolve(Object.keys((_a4 = links[active.path]) != null ? _a4 : {})) : [],
       active ? resolve(Object.keys(links).filter((path) => active.path in links[path])) : []
     );
   }
-  renderSection(list2, label, files, selected, refresh) {
-    const section = list2.createDiv();
+  renderSection(list, label, files, selected, refresh) {
+    const section = list.createDiv();
     const header = section.createDiv({ cls: "confluence-section-header" });
     const bulk = header.createEl("input", { type: "checkbox" });
     bulk.setAttribute("aria-label", `Select all matching notes in ${label}`);
@@ -1686,9 +1702,9 @@ var PublishReviewModal = class extends import_obsidian6.Modal {
     this.onConfirm = onConfirm;
   }
   onOpen() {
-    var _a;
+    var _a4;
     const { contentEl } = this;
-    const { site, destination, files, options: options2, canGoBack, overwrite } = this.review;
+    const { site, destination, files, options, canGoBack, overwrite } = this.review;
     contentEl.style.overflowWrap = "anywhere";
     const target = contentEl.createDiv();
     target.createEl("strong", { text: destination.label || destination.spaceKey });
@@ -1698,16 +1714,16 @@ var PublishReviewModal = class extends import_obsidian6.Modal {
     });
     if (overwrite) this.renderOverwrite(target, overwrite);
     labelDialog(this, overwrite ? "Review before overwriting" : "Review before publishing", target);
-    const list2 = contentEl.createDiv({ cls: "confluence-review-list" });
-    list2.style.cssText = "margin-top:16px;max-height:40vh;overflow-y:auto";
-    list2.setAttribute("role", "list");
-    list2.setAttribute("aria-label", "Notes to publish");
+    const list = contentEl.createDiv({ cls: "confluence-review-list" });
+    list.style.cssText = "margin-top:16px;max-height:40vh;overflow-y:auto";
+    list.setAttribute("role", "list");
+    list.setAttribute("aria-label", "Notes to publish");
     for (const file of files) {
-      const row = list2.createDiv({ text: file.path });
+      const row = list.createDiv({ text: file.path });
       row.setAttribute("role", "listitem");
       row.style.cssText = "padding:6px 0;border-top:1px solid var(--background-modifier-border)";
-      if ((_a = options2.outgoingChildPaths) == null ? void 0 : _a.has(file.path)) {
-        row.createDiv({ cls: "setting-item-description", text: `Child of ${options2.mainPath}` });
+      if ((_a4 = options.outgoingChildPaths) == null ? void 0 : _a4.has(file.path)) {
+        row.createDiv({ cls: "setting-item-description", text: `Child of ${options.mainPath}` });
       } else if (!overwrite && file.savedParentPageId) {
         row.createDiv({ cls: "setting-item-description", text: `Keeps parent page ID: ${file.savedParentPageId}` });
       }
@@ -1737,2077 +1753,1747 @@ var PublishReviewModal = class extends import_obsidian6.Modal {
 };
 
 // node_modules/marked/lib/marked.esm.js
-function _getDefaults() {
-  return {
-    async: false,
-    breaks: false,
-    extensions: null,
-    gfm: true,
-    hooks: null,
-    pedantic: false,
-    renderer: null,
-    silent: false,
-    tokenizer: null,
-    walkTokens: null
+function ne() {
+  return { async: false, breaks: false, extensions: null, gfm: true, hooks: null, pedantic: false, renderer: null, silent: false, tokenizer: null, walkTokens: null };
+}
+var E = ne();
+function Se(a2) {
+  E = a2;
+}
+var J = { exec: () => null };
+function V(a2) {
+  let e = [];
+  return (t) => {
+    let n = Math.max(0, Math.min(3, t - 1)), r = e[n];
+    return r || (r = a2(n), e[n] = r), r;
   };
 }
-var _defaults = _getDefaults();
-function changeDefaults(newDefaults) {
-  _defaults = newDefaults;
+function g(a2, e = "") {
+  let t = typeof a2 == "string" ? a2 : a2.source, n = { replace: (r, s) => {
+    let i = typeof s == "string" ? s : s.source;
+    return i = i.replace(O.caret, "$1"), t = t.replace(r, i), n;
+  }, getRegex: () => new RegExp(t, e) };
+  return n;
 }
-var escapeTest = /[&<>"']/;
-var escapeReplace = new RegExp(escapeTest.source, "g");
-var escapeTestNoEncode = /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/;
-var escapeReplaceNoEncode = new RegExp(escapeTestNoEncode.source, "g");
-var escapeReplacements = {
-  "&": "&amp;",
-  "<": "&lt;",
-  ">": "&gt;",
-  '"': "&quot;",
-  "'": "&#39;"
-};
-var getEscapeReplacement = (ch) => escapeReplacements[ch];
-function escape$1(html2, encode) {
-  if (encode) {
-    if (escapeTest.test(html2)) {
-      return html2.replace(escapeReplace, getEscapeReplacement);
-    }
-  } else {
-    if (escapeTestNoEncode.test(html2)) {
-      return html2.replace(escapeReplaceNoEncode, getEscapeReplacement);
-    }
-  }
-  return html2;
-}
-var caret = /(^|[^\[])\^/g;
-function edit(regex, opt) {
-  let source = typeof regex === "string" ? regex : regex.source;
-  opt = opt || "";
-  const obj = {
-    replace: (name, val) => {
-      let valSource = typeof val === "string" ? val : val.source;
-      valSource = valSource.replace(caret, "$1");
-      source = source.replace(name, valSource);
-      return obj;
-    },
-    getRegex: () => {
-      return new RegExp(source, opt);
-    }
-  };
-  return obj;
-}
-function cleanUrl(href) {
+var _e = ((a2 = "") => {
   try {
-    href = encodeURI(href).replace(/%25/g, "%");
+    return !!new RegExp("(?<=1)(?<!1)" + a2);
+  } catch (e) {
+    return false;
+  }
+})();
+var Ve = "^ *([^\\n ].*)\\n {0,3}((?:\\| *)?:?-+:? *(?:\\| *:?-+:? *)*(?:\\| *)?)";
+var O = { codeRemoveIndent: /^(?: {0,3}\t| {1,4})/gm, listInterruptsParagraph: /^ {0,3}(?:[*+-]|0{0,8}1[.)])[ \t]+[^ \t\n]/, indentCodeCompensation: /^( {1,3})(?:`{3}|~{3})/, beginningSpace: /^[ \t]{1,3}/, endingHash: /#$/, startingSpaceChar: /^ /, endingSpaceChar: / $/, endingSpaceTabChar: /[ \t]$/, nonSpaceChar: /[^ ]/, newLineCharGlobal: /\n/g, tabCharGlobal: /\t/g, leadingSpaceTab: /^[ \t]+/, leadingSpaceTabGlobal: /^[ \t]+/gm, multipleSpaceGlobal: /\s+/g, multipleSpaceTabGlobal: /[ \t\r\n]+/g, blankLine: /^[ \t]*$/, doubleBlankLine: /\n[ \t]*\n[ \t]*$/, textIndentedContinuation: /^(?:\n(?: {4}| {0,3}\t)[ \t]*[^ \t\n][^\n]*)+/, blockquoteStart: /^ {0,3}>/, blockquoteSetextReplace: /\n {0,3}((?:=+|-+)[ \t]*)(?=\n|$)/g, blockquoteSetextReplace2: /^ {0,3}>[ \t]?/gm, blockquoteMarkerWhitespace: /^( {0,3}>)(\t[ \t]*)/gm, blockquoteFenceOpen: /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/, blockquoteFenceClose: /^ {0,3}(`{3,}|~{3,})[ \t]*$/, blockquoteListItemStart: /^ {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)/, nestedBlockMarker: /^ {0,3}(?:(?:[*+-]|\d{1,9}[.)])(?: |$)|> ?)/, listSetextUnderline: /^ {0,3}(?:=+|-+)[ \t]*$/, setextContinuationIndent: /\n[ \t]+/g, listReplaceNesting: /^ {1,4}(?=( {4})*[^ ])/g, listIsTask: /^\[[ xX]\][ \t]+\S/, listReplaceTask: /^\[[ xX]\][ \t]+/, listTaskCheckbox: /\[[ xX]\]/, anyLine: /\n.*\n/, hrefBrackets: /^<(.*)>$/, tableHeader: new RegExp(Ve + "(?:\\n|$)"), tableDelimiter: /[:|]/, tableContent: /[^ \t\r\n]/, tableAlignChars: /^\||\| *$/g, tableRowBlankLine: /\n[ \t]*$/, tableAlignRight: /^ *-+: *$/, tableAlignCenter: /^ *:-+: *$/, tableAlignLeft: /^ *:-+ *$/, startATag: /^<a /i, endATag: /^<\/a>/i, startPreScriptTag: /^<(pre|code|kbd|script)(\s|>)/i, endPreScriptTag: /^<\/(pre|code|kbd|script)(\s|>)/i, startAngleBracket: /^</, endAngleBracket: />$/, pedanticHrefTitle: /^([^'"]*[^\s])\s+(['"])(.*)\2/, unicodeAlphaNumeric: /[\p{L}\p{N}]/u, numericCharacterReference: /&#(?:(\d{1,7})|[Xx]([A-Fa-f0-9]{1,6}));/, numericCharacterReferenceOrAmpersand: /&#(?:(\d{1,7})|[Xx]([A-Fa-f0-9]{1,6}));|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g, escapeTest: /[&<>"']/, escapeReplace: /[&<>"']/g, escapeTestNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/, escapeReplaceNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g, caret: /(^|[^\[])\^/g, percentDecode: /%25/g, findPipe: /\|/g, splitPipe: / \|/, slashPipe: /\\\|/g, carriageReturn: /\r\n|\r/g, spaceLine: /^ +$/gm, notSpaceStart: /^\S*/, endingNewline: /\n$/, listItemRegex: (a2) => new RegExp(`^( {0,3}${a2})((?:[	 ][^\\n]*)?(?:\\n|$))`), nextBulletRegex: V((a2) => new RegExp(`^ {0,${a2}}(?:[*+-]|\\d{1,9}[.)])((?:[ 	][^\\n]*)?(?:\\n|$))`)), hrRegex: V((a2) => new RegExp(`^ {0,${a2}}((?:-[ 	]*){3,}|(?:_[ 	]*){3,}|(?:\\*[ 	]*){3,})(?:\\n+|$)`)), fencesBeginRegex: V((a2) => new RegExp(`^ {0,${a2}}(?:\`{3,}(?=[^\`\\n]*(?:\\n|$))|~~~)`)), headingBeginRegex: V((a2) => new RegExp(`^ {0,${a2}}#{1,6}(?:[ \\t\\n]|$)`)), pedanticHeadingBeginRegex: V((a2) => new RegExp(`^ {0,${a2}}#`)), htmlBeginRegex: V((a2) => new RegExp(`^ {0,${a2}}(?:</?(?:${$e})(?:[ \\t]+|\\n|$|/?>)|<(?:(?:script|pre|style|textarea)(?:[\\s>]|$)|!--)|<\\?|<![A-Za-z]|<!\\[CDATA\\[)`, "i")), blockquoteBeginRegex: V((a2) => new RegExp(`^ {0,${a2}}>`)), nestedContainerMarkers: /^(?: {0,3}(?:(?:[*+-]|\d{1,9}[.)])[ \t]+|>[ \t]?))+/, listTextInterrupt: /^(?:[><]|#{1,6}(?:[ \t]|$)|```|~~~|(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)|(?:=+|-+)[ \t]*$|(?:[-*_][ \t]*){3,}$)|\|/ };
+var Tt = /^(?:[ \t]*(?:\n|$))+/;
+var wt = /^((?: {4}| {0,3}\t)[^\n]+(?:\n(?:[ \t]*(?:\n|$))*)?)+/;
+var Pt = /^ {0,3}(`{3,}(?=[^`\n]*(?:\n|$))|~{3,})([^\n]*)(?:\n|$)(?:|([\s\S]*?)(?:\n|$))(?: {0,3}(?:(?=`)\1`*|(?=~)\1~*)[ \t]*(?=\n|$)|$)/;
+var ce = /^ {0,3}((?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/;
+var yt = /^ {0,3}(#{1,6})(?=[ \t\n]|$)(.*)(?:\n+|$)/;
+var he = / {0,3}#{1,6}(?:[ \t\n]|$)/;
+var Ce = / {0,3}(?:[*+-]|\d{1,9}[.)])/;
+var $e = "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|meta|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul";
+var de = g(" {0,3}(?:</?(?:tag)(?:[ \\t]+|\\n|/?>)|<(?:(?:script|pre|style|textarea)(?:[\\s>]|$)|!--)|<\\?|<![A-Za-z]|<!\\[CDATA\\[)").replace("tag", $e).getRegex();
+var Je = /^(?!bull |blockCode|fences|blockquote|heading|html|table)((?:.|\n(?![ \t]*\n|listInterrupt|fences|blockquote|heading|hr|html|table))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/;
+var Ye = (a2, e = O.listInterruptsParagraph) => g(Je).replace("listInterrupt", e).replace(/bull/g, Ce).replace(/blockCode/g, /(?: {4}| {0,3}\t)/).replace(/fences/g, / {0,3}(?:`{3,}(?=[^`\n]*(?:\n|$))|~{3,})/).replace(/blockquote/g, / {0,3}>/).replace(/heading/g, a2).replace(/hr/g, / {0,3}(?:(?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/).replace(/\|table/g, "").replace(/html/g, de).getRegex();
+var Qe = Ye(he);
+var Ue = g(Je).replace("listInterrupt", O.listInterruptsParagraph).replace(/bull/g, Ce).replace(/blockCode/g, /(?: {4}| {0,3}\t)/).replace(/fences/g, / {0,3}(?:`{3,}(?=[^`\n]*(?:\n|$))|~{3,})/).replace(/blockquote/g, / {0,3}>/).replace(/heading/g, he).replace(/hr/g, / {0,3}(?:(?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/).replace(/table/g, / {0,3}\|?(?:[:\- ]*\|)+[\:\- ]*\n/).replace(/html/g, de).getRegex();
+var Le = /^([^\n]+(?:\n(?!hr|heading|lheading|blockquote|fences|list|html|table|[ \t]+\n)[^\n]+)*)/;
+var St = /^[^\n]+/;
+var Ae = /(?!\s*\])(?:\\[\s\S]|[^\[\]\\\n]|\n(?![ \t]*\n))+/;
+var _t = g(/^ {0,3}\[(label)\]: *(?:\n[ \t]*)?([^<\s][^\s]*|<(?:\\.|[^\n<>\\])*>)(?:(?: +(?:\n[ \t]*)?| *\n[ \t]*)(title))? *(?:\n+|$)/).replace("label", Ae).replace("title", /(?:"(?:\\[^\n]|\\(?=\n)|[^"\\\n]|\n(?![ \t]*\n))*"|'(?:\\[^\n]|\\(?=\n)|[^'\\\n]|\n(?![ \t]*\n))*'|\((?:\\[^\n]|\\(?=\n)|[^()\\\n]|\n(?![ \t]*\n))*\))/).getRegex();
+var It = g(/^(bull)([ \t][^\n]*?)?(?:\n|$)/).replace(/bull/g, Ce).getRegex();
+var Ee = /<!--(?:-?>|[\s\S]*?(?:-->|$))/;
+var Ct = g("^ {0,3}(?:<(script|pre|style|textarea)(?:[\\s>]|$)[\\s\\S]*?(?:</(?:script|pre|style|textarea)>[^\\n]*\\n*|$)|comment[^\\n]*(\\n+|$)|<(?=\\?)[\\s\\S]*?(?:\\?>[^\\n]*\\n*|$)|<![A-Z][\\s\\S]*?(?:>[^\\n]*\\n*|$)|<!\\[CDATA\\[[\\s\\S]*?(?:\\]\\]>[^\\n]*\\n*|$)|</?(tag)(?:[ \\t]+|\\n|/?>|$)[\\s\\S]*?(?:(?:\\n[ 	]*)+\\n|$)|<(?!(?:script|pre|style|textarea)(?![a-z0-9-]))([a-z][a-z0-9-]*)(?:attribute)*?[ \\t]*/?>(?=[ \\t]*(?:\\n|$))[\\s\\S]*?(?:(?:\\n[ 	]*)+\\n|$)|</[a-z][a-z0-9-]*[ \\t]*>(?=[ \\t]*(?:\\n|$))[\\s\\S]*?(?:(?:\\n[ 	]*)+\\n|$))", "i").replace("comment", Ee).replace("tag", $e).replace("attribute", /[ \t]+[a-zA-Z:_][\w.:-]*(?:[ \t]*=[ \t]*"[^"\n]*"|[ \t]*=[ \t]*'[^'\n]*'|[ \t]*=[ \t]*[^\s"'=<>`]+)?/).getRegex();
+var ze = (a2, e = he) => g(Le).replace("hr", ce).replace("heading", e).replace("|lheading", "").replace("|table", "").replace("blockquote", " {0,3}>").replace("fences", " {0,3}(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)[^\\n]*(?:\\n|$)").replace("list", a2).replace("html", de).getRegex();
+var $t = ze(O.listInterruptsParagraph);
+var Me = / {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|\n|$)/;
+var Lt = ze(Me);
+var Ke = / {0,3}> ?(?:(?!blank)(paragraph)|[^\n]*)(?:\n|$)/;
+var et = (a2) => g(/^(first)(?:next)*/).replace("first", g(Ke).replace("blank", /[ \t]*(?:\n|$)| {4}/).getRegex()).replace("next", g(Ke).replace("blank", /[ \t]*(?:\n|$)/).getRegex()).replace(/paragraph/g, a2).getRegex();
+var At = et(Lt);
+var Be = { blockquote: At, code: wt, def: _t, fences: Pt, heading: yt, hr: ce, html: Ct, lheading: Qe, lheadingAfterDef: g(Qe).replace("(?: {4}| {0,3}\\t)|", "").getRegex(), list: It, newline: Tt, paragraph: $t, table: J, text: St };
+var Et = g(Ve + "(?:\\n((?:(?! *\\n|hr|heading|blockquote|code|fences|list|html).*(?:\\n|$))*)\\n*|$)").replace("hr", ce).replace("heading", he).replace("blockquote", " {0,3}>").replace("code", "(?: {4}| {0,3}	)[^\\n]").replace("fences", " {0,3}(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)[^\\n]*(?:\\n|$)").replace("list", Me).replace("html", de).getRegex();
+var zt = { ...Be, lheading: Ue, lheadingAfterDef: g(Ue).replace("(?: {4}| {0,3}\\t)|", "").getRegex(), table: Et, paragraph: g(Le).replace("hr", ce).replace("heading", he).replace("|lheading", "").replace("table", O.tableHeader).replace("blockquote", " {0,3}>").replace("fences", " {0,3}(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)[^\\n]*(?:\\n|$)").replace("list", O.listInterruptsParagraph).replace("html", de).getRegex() };
+var tt = / {0,3}#{1,6}(?:\s|$)/;
+var Mt = Ye(tt, /bull /);
+var Bt = { ...Be, blockquote: et(ze(Me, tt)), html: g(`^ *(?:comment(?: *\\n|\\s*$)|<(tag)[\\s\\S]+?</\\1>(?: *\\n{2,}|\\s*$)|<tag(?:"[^"]*"|'[^']*'|\\s[^'"/>\\s]*)*?/?>(?: *\\n{2,}|\\s*$))`).replace("comment", Ee).replace(/tag/g, "(?!(?:a|em|strong|small|s|cite|q|dfn|abbr|data|time|code|var|samp|kbd|sub|sup|i|b|u|mark|ruby|rt|rp|bdi|bdo|span|br|wbr|ins|del|img)\\b)\\w+(?!:|[^\\w\\s@]*@)\\b").getRegex(), def: /^ *\[([^\]]+)\]: *<?([^\s>]+)>?(?: +(["(][^\n]+[")]))? *(?:\n+|$)/, heading: /^(#{1,6})(.*)(?:\n+|$)/, fences: J, lheading: /^(.+?)\n {0,3}(=+|-+) *(?:\n+|$)/, paragraph: g(Le).replace("hr", ce).replace("heading", ` *#{1,6} *[^
+]`).replace("|table", "").replace("blockquote", " {0,3}>").replace("|fences", "").replace("|list", "").replace("|html", "").replace("lheading", Mt).getRegex() };
+var Dt = /^\\([!"#$%&'()*+,\-./:;<=>?@\[\]\\^_`{|}~])/;
+var qt = /^(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/;
+var nt = /^( {2,}|\\)\n(?!\s*$)[ \t]*/;
+var Ht = /^(`+|[^`])(?:(?= {2,}\n)|[\s\S]*?(?:(?=[\\<!\[`*_]|\b_|$)|[^ ](?= {2,}\n)))/;
+var W = /[\p{P}\p{S}]/u;
+var re = /[\s\p{P}\p{S}]/u;
+var se = /[^\s\p{P}\p{S}]/u;
+var jt = g(/^((?![*_])punctSpace)/, "u").replace(/punctSpace/g, re).getRegex();
+var Nt = /[\p{Pi}\p{Ps}"']/u;
+var rt = /(?!~)[\p{P}\p{S}]/u;
+var Zt = /(?!~)[\s\p{P}\p{S}]/u;
+var vt = /(?:[^\s\p{P}\p{S}]|~)/u;
+var Wt = g(/link|precode-code|html/, "g").replace("link", /\[(?:[^\[\]`]|(?<a>`+)[^`]+\k<a>(?!`))*?\]\((?:\\[\s\S]|[^\\\(\)]|\((?:\\[\s\S]|[^\\\(\)])*\))*\)/).replace("precode-", _e ? "(?<!`)()" : "(^^|[^`])").replace("code", /(?<b>`+)[^`]+\k<b>(?!`)/).replace("html", /<(?! )(?:[^<>]*?>|(?=[^<>]*<))/).getRegex();
+var st = /^(?:\*+(?:((?!\*)punct)|([^\s*]))?)|^_+(?:((?!_)punct)|([^\s_]))?/;
+var Ft = g(st, "u").replace(/punct/g, W).getRegex();
+var Gt = g(st, "u").replace(/punct/g, rt).getRegex();
+var Qt = /^(?:\*+(?:((?!\*)(?!openQuote)punct)|([^\s*]))?)|^_+(?:((?!_)(?!openQuote)punct)|([^\s_]))?/;
+var Ut = g(Qt, "u").replace(/openQuote/g, Nt).replace(/punct/g, W).getRegex();
+var it = "^[^_*]*?__[^_*]*?\\*[^_*]*?(?=__)|[^*]+(?=[^*])|(?!\\*)punct(\\*+)(?=[\\s]|$)|notPunctSpace(\\*+)(?!\\*)(?=punctSpace|$)|(?!\\*)punctSpace(\\*+)(?=notPunctSpace)|[\\s](\\*+)(?!\\*)(?=punct)|(?!\\*)punct(\\*+)(?!\\*)(?=punct)|notPunctSpace(\\*+)(?=notPunctSpace)";
+var Kt = g(it, "gu").replace(/notPunctSpace/g, se).replace(/punctSpace/g, re).replace(/punct/g, W).getRegex();
+var Xt = g(it, "gu").replace(/\(\?=\[\\s\]\|\$\)/g, "(?=~*(?:[\\s]|$))").replace(/\(\?=punctSpace\|\$\)/g, "(?=~*(?:punctSpace|$))").replace(/\(\?=notPunctSpace\)/g, `(?=~*${se.source})`).replace(/\(\?=punct\)/g, "(?=~*punct)").replace(/notPunctSpace/g, vt).replace(/punctSpace/g, Zt).replace(/punct/g, rt).getRegex();
+var Vt = "^[^_*]*?__[^_*]*?\\*[^_*]*?(?=__)|[^*]+(?=[^*])|(?!\\*)punct(\\*+)(?=[\\s]|$)|notPunctSpace(\\*+)(?!\\*)(?=punctSpace|$)|(?!\\*)[\\s](\\*+)(?=notPunctSpace)|[\\s](\\*+)(?!\\*)(?=punct)|(?!\\*)punct(\\*+)(?!\\*)(?=punct)|(?:(?!\\*)punct|notPunctSpace)(\\*+)(?!\\*)(?=notPunctSpace)";
+var Jt = g(Vt, "gu").replace(/notPunctSpace/g, se).replace(/punctSpace/g, re).replace(/punct/g, W).getRegex();
+var Yt = g("^[^_*]*?\\*\\*[^_*]*?_[^_*]*?(?=\\*\\*)|[^_]+(?=[^_])|(?!_)punct(_+)(?=[\\s]|$)|notPunctSpace(_+)(?!_)(?=punctSpace|$)|(?!_)punctSpace(_+)(?=notPunctSpace)|[\\s](_+)(?!_)(?=punct)|(?!_)punct(_+)(?!_)(?=punct)", "gu").replace(/notPunctSpace/g, se).replace(/punctSpace/g, re).replace(/punct/g, W).getRegex();
+var en = "^[^_*]*?\\*\\*[^_*]*?_[^_*]*?(?=\\*\\*)|[^_]+(?=[^_])|(?!_)punct(_+)(?=[\\s]|$)|notPunctSpace(_+)(?!_)(?=punctSpace|$)|(?!_)[\\s](_+)(?=notPunctSpace)|[\\s](_+)(?!_)(?=punct)|(?!_)punct(_+)(?!_)(?=punct)|(?:(?!_)punct|notPunctSpace)(_+)(?!_)(?=notPunctSpace)";
+var tn = g(en, "gu").replace(/notPunctSpace/g, se).replace(/punctSpace/g, re).replace(/punct/g, W).getRegex();
+var nn = g(/^~~?(?:((?!~)punct)|[^\s~])/, "u").replace(/punct/g, W).getRegex();
+var rn = "^[^~]+(?=[^~])|(?!~)punct(~~?)(?=[\\s]|$)|notPunctSpace(~~?)(?!~)(?=punctSpace|$)|(?!~)punctSpace(~~?)(?=notPunctSpace)|[\\s](~~?)(?!~)(?=punct)|(?!~)punct(~~?)(?!~)(?=punct)|notPunctSpace(~~?)(?=notPunctSpace)";
+var sn = g(rn, "gu").replace(/notPunctSpace/g, se).replace(/punctSpace/g, re).replace(/punct/g, W).getRegex();
+var on = /\\([!"#$%&'()*+,\-./:;<=>?@\[\]\\^_`{|}~])/g;
+var an = g(/(`+)(?:[^`]|[^`][\s\S]*?[^`])\1(?!`)|`+|\\(punct)/, "gu").replace(/punct/g, W).getRegex();
+var ln = g(/^<(scheme:[^ \x00-\x1f<>]*|email)>/).replace("scheme", /[a-zA-Z][a-zA-Z0-9+.-]{1,31}/).replace("email", /[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+(@)[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+(?![-_])/).getRegex();
+var un = g(Ee).replace("(?:-->|$)", "-->").getRegex();
+var pn = g("^comment|^</[a-zA-Z][a-zA-Z0-9-]*\\s*>|^<[a-zA-Z][a-zA-Z0-9-]*(?:attribute)*?\\s*/?>|^<\\?[\\s\\S]*?\\?>|^<![a-zA-Z]+\\s[\\s\\S]*?>|^<!\\[CDATA\\[[\\s\\S]*?\\]\\]>").replace("comment", un).replace("attribute", /\s+[a-zA-Z:_][\w.:-]*(?:\s*=\s*"[^"]*"|\s*=\s*'[^']*'|\s*=\s*[^\s"'=<>`]+)?/).getRegex();
+var ot = /\[(?:\\[\s\S]|[^\[\]\\])*\]/;
+var ke = g(/(?:\[(?:brackets|\\[\s\S]|[^\[\]\\])*\]|\\[\s\S]|`+(?!`)[^`]*?`+(?!`)|``+(?=\])|[^\[\]\\`])*?/).replace("brackets", ot).getRegex();
+var xe = /\\[^ \t\n\x00-\x1f]|\\(?=[ \t\n])|[^ \t\n\x00-\x1f\\()]/;
+var cn = g(/\((?:char)*\)/).replace("char", xe).getRegex();
+var hn = g(/\((?:char|p1)*\)/).replace("char", xe).replace("p1", cn).getRegex();
+var dn = g(/\((?:char|p2)*\)/).replace("char", xe).replace("p2", hn).getRegex();
+var gn = g(/(?!<)(?:char|p3)+/).replace("char", xe).replace("p3", dn).getRegex();
+var fn = g(/^!?\[(label)\]\([ \t\n]*(href)(?:(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)(title))?[ \t\n]*\)/).replace("label", ke).replace("href", g(/<(?:\\.|[^\n<>\\])*>|bareHref|(?=\))/).replace("bareHref", gn).getRegex()).replace("title", /"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\((?:\\[\s\S]|[^()\\])*\)/).getRegex();
+var kn = g(/^!?\[(label)\]\[(ref)\]/).replace("label", ke).replace("ref", Ae).getRegex();
+var xn = g(/^!?\[(ref)\](?:\[\])?/).replace("ref", Ae).getRegex();
+var Xe = /(?!\s*\])(?:\\[\s\S]|[^\[\]\\]){1,999}/;
+var mn = g(/(?:[^\[\]\\`]*(?:\[(?:brackets|\\[\s\S]|[^\[\]\\])*\]|\\[\s\S]|`+(?!`)[^`]*?`+(?!`)|``+(?=\]))){0,999}?[^\[\]\\`]*?/).replace("brackets", ot).getRegex();
+var bn = g("reflink|nolink(?!\\()", "g").replace("reflink", g(/^!?\[(label)\]\[(ref)\]/).replace("label", mn).replace("ref", Xe).getRegex()).replace("nolink", g(/^!?\[(ref)\](?:\[\])?/).replace("ref", Xe).getRegex()).getRegex();
+var De = /[hH][tT][tT][pP][sS]?|[fF][tT][pP]/;
+var at = /[a-zA-Z0-9-_]+(?:\.[a-zA-Z0-9-_]*[a-zA-Z0-9])+(?![\w-])/;
+var lt = g(/[A-Za-z0-9._+-]+@domain/).replace("domain", at).getRegex();
+var Rn = g(/(?:mailto:email|xmpp:email(?:\/[A-Za-z0-9@.]+)?)/).replace(/email/g, lt).getRegex();
+var qe = { _backpedal: J, anyPunctuation: on, anyPunctuationOutsideCode: an, autolink: ln, blockSkip: Wt, br: nt, code: qt, del: J, delLDelim: J, delRDelim: J, emStrongLDelim: Ft, emStrongRDelimAst: Kt, emStrongRDelimUnd: Yt, escape: Dt, link: fn, nolink: xn, punctuation: jt, reflink: kn, reflinkSearch: bn, tag: pn, text: Ht, url: J };
+var On = { ...qe, emStrongLDelim: Ut, emStrongRDelimAst: Jt, emStrongRDelimUnd: tn, link: g(/^!?\[(label)\]\((.*?)\)/).replace("label", ke).getRegex(), reflink: g(/^!?\[(label)\]\s*\[([^\]]*)\]/).replace("label", ke).getRegex() };
+function ut(a2) {
+  return g(/^(?:emailHead[^a-zA-Z0-9](?=emailProtocol)|(`+|~+|[^`~])(?:(?=[`~])|(?= {2,}\n)|emailAhead[\s\S]*?(?:(?=[\\<!\[`*~_]|\b_|protocolStart(?:protocol):\/\/|wwwStart|$)|[^ ](?= {2,}\n)|[^a-zA-Z0-9](?=emailProtocol)emailTail)))/).replace("emailHead", a2 ? /[A-Za-z0-9.+-]+(?=@)|/ : "").replace("emailAhead", a2 ? /(?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)|/ : "").replace("emailTail", a2 ? /|[^a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-](?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)/ : "").replace("protocolStart", _e ? "(?<![a-zA-Z])" : "").replace("protocol", De).replace(/emailProtocol/g, /(?:mailto|xmpp):/).replace("wwwStart", _e ? "(?<![^\\s*_~(])www\\." : "www\\.").getRegex();
+}
+function pt(a2) {
+  return g(a2).replace("\\b_", "\\b_| {2,}\\n").replace(/\{2,\}/g, "*").getRegex();
+}
+var pe = { ...qe, emStrongRDelimAst: Xt, emStrongLDelim: Gt, delLDelim: nn, delRDelim: sn, url: g(/^emailProtocol|^((?:protocol):\/\/|www\.)(?:[a-zA-Z0-9\-]+\.?)+[^\s<]*|^email/).replace("emailProtocol", Rn).replace("protocol", De).replace("email", g(lt).replace("@", "(@)").getRegex()).getRegex(), _backpedal: /(?:[^?!.,:;*_'"~()&]+|\([^)]*\)|&(?![a-zA-Z0-9]+;$)|[?!.,:;*_'"~)]+(?!$))+/, del: /^(~~?)(?=[^\s~])((?:\\[\s\S]|[^\\])*?(?:\\[\s\S]|[^\s~\\]))\1(?=[^~]|$)/, text: ut(true) };
+var ct = { ...pe, br: g(nt).replace("{2,}", "*").getRegex(), text: pt(pe.text) };
+var Ie = { bare: g(/(^|[^A-Za-z0-9._+-])[A-Za-z0-9._+-]+(?=@domain)/, "g").replace("domain", at).getRegex(), urlStart: g(/^(?:(?:protocol):\/\/|www\.[a-zA-Z0-9-]|(?:mailto|xmpp):)/).replace("protocol", De).getRegex(), text: ut(false) };
+var Tn = { ...Ie, text: pt(Ie.text) };
+function ht(a2) {
+  if (a2.url === pe.url) {
+    if (a2.text === pe.text) return Ie;
+    if (a2.text === ct.text) return Tn;
+  }
+}
+var ge = { normal: Be, gfm: zt, pedantic: Bt };
+var ie = { normal: qe, gfm: pe, breaks: ct, pedantic: On };
+var wn = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+var dt = (a2) => wn[a2];
+function S(a2, e) {
+  if (e) {
+    if (O.escapeTest.test(a2)) return a2.replace(O.escapeReplace, dt);
+  } else if (O.escapeTestNoEncode.test(a2)) return a2.replace(O.escapeReplaceNoEncode, dt);
+  return a2;
+}
+function ft(a2) {
+  return O.numericCharacterReference.test(a2) ? a2.replace(O.numericCharacterReferenceOrAmpersand, (e, t, n) => {
+    if (t === void 0 && n === void 0) return "&amp;";
+    let r = t === void 0 ? Number.parseInt(n, 16) : Number.parseInt(t, 10);
+    return r === 0 || r > 1114111 || r >= 55296 && r <= 57343 ? "\uFFFD" : r === 38 ? "&amp;" : String.fromCodePoint(r);
+  }) : a2;
+}
+function He(a2) {
+  try {
+    a2 = encodeURI(a2).replace(O.percentDecode, "%");
   } catch (e) {
     return null;
   }
-  return href;
+  return a2;
 }
-var noopTest = { exec: () => null };
-function splitCells(tableRow, count) {
-  const row = tableRow.replace(/\|/g, (match, offset, str) => {
-    let escaped = false;
-    let curr = offset;
-    while (--curr >= 0 && str[curr] === "\\")
-      escaped = !escaped;
-    if (escaped) {
-      return "|";
-    } else {
-      return " |";
+function me(a2, e) {
+  let n = a2.replace(O.findPipe, (r, s, i) => {
+    let o = false, l = s;
+    for (; --l >= 0 && i[l] === "\\"; ) o = !o;
+    return o ? "|" : " |";
+  }).split(O.splitPipe);
+  if (O.tableContent.test(n[0]) || n.shift(), n.length > 0 && !O.tableContent.test(n[n.length - 1]) && n.pop(), e) if (n.length > e) n.splice(e);
+  else for (; n.length < e; ) n.push("");
+  for (let r = 0; r < n.length; r++) {
+    let s = n[r], i = s.search(O.tableContent);
+    if (i === -1) {
+      n[r] = "";
+      continue;
     }
-  }), cells = row.split(/ \|/);
-  let i = 0;
-  if (!cells[0].trim()) {
-    cells.shift();
+    let o = s.length;
+    for (; !O.tableContent.test(s[o - 1]); ) o--;
+    n[r] = s.slice(i, o).replace(O.slashPipe, "|");
   }
-  if (cells.length > 0 && !cells[cells.length - 1].trim()) {
-    cells.pop();
-  }
-  if (count) {
-    if (cells.length > count) {
-      cells.splice(count);
-    } else {
-      while (cells.length < count)
-        cells.push("");
-    }
-  }
-  for (; i < cells.length; i++) {
-    cells[i] = cells[i].trim().replace(/\\\|/g, "|");
-  }
-  return cells;
+  return n;
 }
-function rtrim(str, c, invert) {
-  const l = str.length;
-  if (l === 0) {
-    return "";
+function H(a2, e, t) {
+  let n = a2.length;
+  if (n === 0) return "";
+  let r = 0;
+  for (; r < n; ) {
+    let s = a2.charAt(n - r - 1);
+    if (s === e && !t) r++;
+    else if (s !== e && t) r++;
+    else break;
   }
-  let suffLen = 0;
-  while (suffLen < l) {
-    const currChar = str.charAt(l - suffLen - 1);
-    if (currChar === c && !invert) {
-      suffLen++;
-    } else if (currChar !== c && invert) {
-      suffLen++;
-    } else {
-      break;
-    }
-  }
-  return str.slice(0, l - suffLen);
+  return a2.slice(0, n - r);
 }
-function findClosingBracket(str, b) {
-  if (str.indexOf(b[1]) === -1) {
-    return -1;
+function be(a2) {
+  let e = a2.length;
+  for (; e > 0; ) {
+    let t = a2.charCodeAt(e - 1);
+    if (t !== 32 && t !== 9 && t !== 10) break;
+    e--;
   }
-  let level = 0;
-  for (let i = 0; i < str.length; i++) {
-    if (str[i] === "\\") {
-      i++;
-    } else if (str[i] === b[0]) {
-      level++;
-    } else if (str[i] === b[1]) {
-      level--;
-      if (level < 0) {
-        return i;
+  return a2.slice(0, e);
+}
+function je(a2) {
+  let e = a2.split(`
+`), t = e.length - 1;
+  for (; t >= 0 && O.blankLine.test(e[t]); ) t--;
+  return e.length - t <= 2 ? a2 : e.slice(0, t + 1).join(`
+`);
+}
+function ae(a2, e = false) {
+  let t = e ? O.multipleSpaceGlobal : O.multipleSpaceTabGlobal;
+  return a2.trim().replace(t, " ").toLowerCase().toUpperCase().toLowerCase();
+}
+function Ne(a2, e) {
+  if (a2.indexOf(e[0]) === -1 && a2.indexOf(e[1]) === -1) return -1;
+  let t = 0;
+  for (let n = 0; n < a2.length; n++) if (a2[n] === "\\") n++;
+  else if (a2[n] === e[0]) t++;
+  else if (a2[n] === e[1] && (t--, t < 0)) return n;
+  return t > 0 ? -2 : -1;
+}
+var oe = /* @__PURE__ */ new WeakMap();
+function Ze(a2) {
+  let e = { "*": -1, _: -1 }, t = -1, n = a2.length;
+  for (let r = 0; r < n; r++) {
+    let s = a2[r];
+    if (s !== "*" && s !== "_" && s !== "~") continue;
+    let i = r === 0 ? `
+` : a2[r - 1], o = r + 1;
+    for (; o < n && a2[o] === s; ) o++;
+    i !== " " && i !== "	" && i !== `
+` && i !== "\r" && i !== "\f" && (s === "~" ? t = r : e[s] = r), r = o - 1;
+  }
+  return { maskedSrc: a2, lastPossibleEmStrongCloserIndex: e, lastPossibleDelCloserIndex: t };
+}
+function kt(a2, e) {
+  let t = Ze(e), n = oe.get(a2);
+  n ? n.push(t) : oe.set(a2, [t]);
+}
+function xt(a2) {
+  let e = oe.get(a2);
+  e && (e.pop(), e.length === 0 && oe.delete(a2));
+}
+function Re(a2, e, t) {
+  var _a4;
+  let n = (_a4 = oe.get(a2)) == null ? void 0 : _a4.at(-1);
+  return n && n.maskedSrc === e ? n.lastPossibleEmStrongCloserIndex[t] : Ze(e).lastPossibleEmStrongCloserIndex[t];
+}
+function Oe(a2, e) {
+  var _a4;
+  let t = (_a4 = oe.get(a2)) == null ? void 0 : _a4.at(-1);
+  return t && t.maskedSrc === e ? t.lastPossibleDelCloserIndex : Ze(e).lastPossibleDelCloserIndex;
+}
+function Y(a2, e = 0) {
+  let t = e, n = "";
+  for (let r of a2) if (r === "	") {
+    let s = 4 - t % 4;
+    n += " ".repeat(s), t += s;
+  } else n += r, t++;
+  return n;
+}
+function mt(a2) {
+  let e, t = false;
+  return a2.map((n) => {
+    var _a4, _b, _c;
+    if (t) return n;
+    let { depth: r, expanded: s, keptIndent: i, content: o } = Pn(n, (_a4 = e == null ? void 0 : e.depth) != null ? _a4 : 1 / 0);
+    if ((e == null ? void 0 : e.depth) !== r && (e = void 0), e) {
+      let c = (_b = O.blockquoteFenceClose.exec(o)) == null ? void 0 : _b[1];
+      return !c || c[0] !== e.marker[0] || c.length < e.marker.length ? i : (e = void 0, s);
+    }
+    if (t = O.blockquoteListItemStart.test(o), t) return n;
+    let l = (_c = O.blockquoteFenceOpen.exec(o)) == null ? void 0 : _c[1];
+    return l && (e = { marker: l, depth: r }), s;
+  }).join(`
+`);
+}
+function Pn(a2, e) {
+  let t = 0, n = 0, r = 0, s = 0, i = "";
+  for (; r < e; ) {
+    let p = t, u = n;
+    for (; a2[p] === " " || a2[p] === "	"; ) u += gt(a2[p], u), p++;
+    if (a2[p] !== ">" || u - s > 3) break;
+    i += " ".repeat(u - n) + ">", r++, t = p + 1, n = u + 1, s = a2[t] === " " || a2[t] === "	" ? n + 1 : n;
+  }
+  if (r === 0) return { depth: r, expanded: a2, keptIndent: a2, content: a2 };
+  let o = "", l = "";
+  for (; (a2[t] === " " || a2[t] === "	") && n < s + 4; ) {
+    let p = gt(a2[t], n);
+    o += " ".repeat(p), l += n < s && p > 1 ? " ".repeat(p) : a2[t], n += p, t++;
+  }
+  let c = a2.slice(t);
+  return { depth: r, expanded: i + o + c, keptIndent: i + l + c, content: " ".repeat(Math.max(0, n - s)) + c };
+}
+function gt(a2, e) {
+  return a2 === "	" ? 4 - e % 4 : 1;
+}
+function yn(a2, e) {
+  let t = "";
+  for (let n = 0; n < a2.length; n++) {
+    if (a2[n] === "`") {
+      let r = e.inline.code.exec(a2.slice(n));
+      if (r) {
+        t += r[0], n += r[0].length - 1;
+        continue;
       }
     }
-  }
-  return -1;
-}
-function outputLink(cap, link2, raw, lexer2) {
-  const href = link2.href;
-  const title = link2.title ? escape$1(link2.title) : null;
-  const text = cap[1].replace(/\\([\[\]])/g, "$1");
-  if (cap[0].charAt(0) !== "!") {
-    lexer2.state.inLink = true;
-    const token = {
-      type: "link",
-      raw,
-      href,
-      title,
-      text,
-      tokens: lexer2.inlineTokens(text)
-    };
-    lexer2.state.inLink = false;
-    return token;
-  }
-  return {
-    type: "image",
-    raw,
-    href,
-    title,
-    text: escape$1(text)
-  };
-}
-function indentCodeCompensation(raw, text) {
-  const matchIndentToCode = raw.match(/^(\s+)(?:```)/);
-  if (matchIndentToCode === null) {
-    return text;
-  }
-  const indentToCode = matchIndentToCode[1];
-  return text.split("\n").map((node) => {
-    const matchIndentInNode = node.match(/^\s+/);
-    if (matchIndentInNode === null) {
-      return node;
+    if (a2[n] === "\\" && (a2[n + 1] === "[" || a2[n + 1] === "]")) {
+      t += a2[n + 1], n++;
+      continue;
     }
-    const [indentInNode] = matchIndentInNode;
-    if (indentInNode.length >= indentToCode.length) {
-      return node.slice(indentToCode.length);
-    }
-    return node;
-  }).join("\n");
+    t += a2[n];
+  }
+  return t;
 }
-var _Tokenizer = class {
-  // set by the lexer
-  constructor(options2) {
+function bt(a2, e, t, n, r) {
+  let s = e.href, i = e.title || null, o = yn(a2[1], r), l = a2[0].charAt(0) === "!", c = n.state.inLink, p = n.state.linkEmitted, u = n.state.inRawBlock;
+  n.state.inLink = true, n.state.linkEmitted = false;
+  let x = n.inlineTokens(a2[1]), b = n.state.linkEmitted;
+  if (n.state.linkEmitted = p, n.state.inLink = c, !l) {
+    if (b) {
+      n.state.inRawBlock = u;
+      return;
+    }
+    n.state.linkEmitted = true;
+  }
+  return { type: l ? "image" : "link", raw: t, href: s, title: i, text: o, tokens: x };
+}
+function Sn(a2, e, t, n) {
+  let r = t.other.indentCodeCompensation.exec(a2);
+  if (r === null) return e;
+  let s = r[1].length;
+  return e.split(`
+`).map((i) => {
+    let o = t.other.beginningSpace.exec(i);
+    if (o === null) return i;
+    let [l] = o, c = l.indexOf("	");
+    if (c !== -1 && c < s) {
+      if (n) return " ".repeat(4 - s) + i.slice(c + 1);
+      if (a2[s] === "~") return i;
+    }
+    return i.slice(Math.min(l.length, s));
+  }).join(`
+`);
+}
+function _n(a2, e, t) {
+  var _a4, _b;
+  if (a2 === "?") return a2;
+  if (a2) {
+    let r = t.other.blockquoteFenceClose.exec(e);
+    return r && r[1][0] === a2[0] && r[1].length >= a2.length ? "" : a2;
+  }
+  let n = 0;
+  for (; n < 3 && e[n] === " "; ) n++;
+  return e[n] === "<" || t.other.blockquoteStart.test(e) || t.other.blockquoteListItemStart.test(e) ? "?" : e[n] !== "`" && e[n] !== "~" ? "" : (_b = (_a4 = t.other.blockquoteFenceOpen.exec(e)) == null ? void 0 : _a4[1]) != null ? _b : "";
+}
+function Rt(a2, e, t) {
+  let n = a2, r;
+  for (; !e.test(n) && (r = t.other.nestedBlockMarker.exec(n)); ) n = n.slice(r[0].length);
+  return n;
+}
+function Ot(a2, e, t, n) {
+  if (!e.includes("<")) return false;
+  for (let r = 0; r < e.length; r++) {
+    if (e[r] === "\\") {
+      r++;
+      continue;
+    }
+    if (e[r] === "`") {
+      let o = n.inline.code.exec(e.slice(r));
+      if (o) {
+        r += o[0].length - 1;
+        continue;
+      }
+    }
+    if (e[r] !== "<") continue;
+    let s = a2.slice(t + r), i = n.inline.tag.exec(s) || n.inline.autolink.exec(s);
+    if (i) {
+      if (i[0].length > e.length - r) return true;
+      r += i[0].length - 1;
+    }
+  }
+  return false;
+}
+var L = class {
+  constructor(e) {
     __publicField(this, "options");
     __publicField(this, "rules");
-    // set by the lexer
     __publicField(this, "lexer");
-    this.options = options2 || _defaults;
+    this.options = e || E;
   }
-  space(src) {
-    const cap = this.rules.block.newline.exec(src);
-    if (cap && cap[0].length > 0) {
-      return {
-        type: "space",
-        raw: cap[0]
-      };
+  space(e) {
+    let t = this.rules.block.newline.exec(e);
+    if (t && t[0].length > 0) return { type: "space", raw: t[0] };
+  }
+  code(e) {
+    var _a4, _b;
+    if (!this.options.pedantic && ((_b = (_a4 = this.lexer) == null ? void 0 : _a4.state.lastToken) == null ? void 0 : _b.type) === "def") return;
+    let t = this.rules.block.code.exec(e);
+    if (t) {
+      let n = this.options.pedantic ? t[0] : je(t[0]), r = n.replace(this.rules.other.codeRemoveIndent, "");
+      return { type: "code", raw: n, codeBlockStyle: "indented", text: r };
     }
   }
-  code(src) {
-    const cap = this.rules.block.code.exec(src);
-    if (cap) {
-      const text = cap[0].replace(/^(?: {1,4}| {0,3}\t)/gm, "");
-      return {
-        type: "code",
-        raw: cap[0],
-        codeBlockStyle: "indented",
-        text: !this.options.pedantic ? rtrim(text, "\n") : text
-      };
+  fences(e) {
+    let t = this.rules.block.fences.exec(e);
+    if (t) {
+      let n = t[0], r = Sn(n, t[3] || "", this.rules, this.lexer.state.top && !this.lexer.state.inBlockquote);
+      t[3] !== void 0 && (r === "" || r.endsWith(`
+`)) && (r += `
+`);
+      let s = t[2];
+      if (s) {
+        let i = 0, o = s.length;
+        for (; i < o && (s[i] === " " || s[i] === "	"); ) i++;
+        for (; o > i && (s[o - 1] === " " || s[o - 1] === "	"); ) o--;
+        s = s.slice(i, o).replace(this.rules.inline.anyPunctuation, "$1");
+      }
+      return { type: "code", raw: n, lang: s, text: r };
     }
   }
-  fences(src) {
-    const cap = this.rules.block.fences.exec(src);
-    if (cap) {
-      const raw = cap[0];
-      const text = indentCodeCompensation(raw, cap[3] || "");
-      return {
-        type: "code",
-        raw,
-        lang: cap[2] ? cap[2].trim().replace(this.rules.inline.anyPunctuation, "$1") : cap[2],
-        text
-      };
+  heading(e) {
+    let t = this.rules.block.heading.exec(e);
+    if (t) {
+      let n = t[2].trim();
+      if (this.rules.other.endingHash.test(n)) {
+        let r = H(n, "#");
+        (this.options.pedantic || !r || this.rules.other.endingSpaceTabChar.test(r)) && (n = r.trim());
+      }
+      return { type: "heading", raw: H(t[0], `
+`), depth: t[1].length, text: n, tokens: this.lexer.inline(n) };
     }
   }
-  heading(src) {
-    const cap = this.rules.block.heading.exec(src);
-    if (cap) {
-      let text = cap[2].trim();
-      if (/#$/.test(text)) {
-        const trimmed = rtrim(text, "#");
-        if (this.options.pedantic) {
-          text = trimmed.trim();
-        } else if (!trimmed || / $/.test(trimmed)) {
-          text = trimmed.trim();
+  hr(e) {
+    let t = this.rules.block.hr.exec(e);
+    if (t) return { type: "hr", raw: H(t[0], `
+`) };
+  }
+  blockquote(e) {
+    let t = this.rules.block.blockquote.exec(e);
+    if (t) {
+      let n = H(t[0], `
+`).split(`
+`), r = "", s = "", i = [];
+      for (; n.length > 0; ) {
+        let o = false, l = [], c;
+        for (c = 0; c < n.length; c++) if (this.rules.other.blockquoteStart.test(n[c])) l.push(n[c]), o = true;
+        else if (!o) l.push(n[c]);
+        else break;
+        n = n.slice(c);
+        let p = l.join(`
+`), x = (this.lexer.state.top && !this.lexer.state.inBlockquote && p.includes("	") ? mt(l) : p).replace(this.rules.other.blockquoteMarkerWhitespace, (m, w, T) => T.startsWith(" ") ? w + " " + T.slice(1) : w + Y(T, w.length)).replace(this.rules.other.blockquoteSetextReplace, `
+    $1`).replace(this.rules.other.blockquoteSetextReplace2, "");
+        r = r ? `${r}
+${p}` : p, s = s ? `${s}
+${x}` : x;
+        let b = this.lexer.state.top, f = this.lexer.state.inBlockquote, k = this.lexer.state.lastToken;
+        if (this.lexer.state.top = true, this.lexer.state.inBlockquote = true, this.lexer.blockTokens(x, i, true), this.lexer.state.top = b, this.lexer.state.inBlockquote = f, n.length === 0) break;
+        let h = i.length - 1;
+        for (; !this.options.pedantic && h >= 0 && i[h].type === "space"; ) h--;
+        let R = i[h], d = i.slice(h + 1).map((m) => m.raw).join("");
+        if ((R == null ? void 0 : R.type) === "code" || (R == null ? void 0 : R.type) === "heading" || (R == null ? void 0 : R.type) === "hr" || (R == null ? void 0 : R.type) === "html" || (R == null ? void 0 : R.type) === "table") break;
+        if ((R == null ? void 0 : R.type) === "blockquote") {
+          let m = R, w = n.join(`
+`), T = m.raw + d + `
+` + w.replace(this.rules.other.blockquoteSetextReplace2, "");
+          this.lexer.state.inBlockquote = true, this.lexer.state.lastToken = i[h - 1];
+          let z = this.blockquote(T);
+          this.lexer.state.inBlockquote = f, this.lexer.state.lastToken = k, i.splice(h, i.length - h, z);
+          let M = T.slice(z.raw.length), A = M.startsWith(`
+`) ? M.slice(1) : M, $ = A ? A.split(`
+`).length : 0, q = $ ? n.slice(0, -$) : n;
+          if (q.length > 0 && (r = `${r}
+${q.join(`
+`)}`), s = s.substring(0, s.length - d.length - m.text.length) + z.text, n = n.slice(q.length), n.length > 0 && this.rules.other.blockquoteStart.test(n[0])) continue;
+          break;
+        } else if ((R == null ? void 0 : R.type) === "list") {
+          let m = R, w = ($) => ($.includes("	") ? $.replace(this.rules.other.blockquoteMarkerWhitespace, (le, G, C) => C.startsWith(" ") ? G + " " + C.slice(1) : G + Y(C, G.length)) : $).replace(this.rules.other.blockquoteSetextReplace2, ""), T = m.raw + d + `
+` + w(n.join(`
+`));
+          this.lexer.state.inBlockquote = true, this.lexer.state.lastToken = i[h - 1];
+          let z = this.list(T);
+          this.lexer.state.top = b, this.lexer.state.inBlockquote = f, this.lexer.state.lastToken = k, i.splice(h, i.length - h, z);
+          let M = m.raw.length + d.length, A = z.raw.length > M ? T.slice(M + 1, z.raw.length).split(`
+`).length : 0;
+          if (A > 0) {
+            let $ = n.slice(0, A).join(`
+`);
+            r = `${r}
+${$}`, s = `${s}
+${w($)}`;
+          }
+          if (n = n.slice(A), n.length > 0 && !this.rules.other.blockquoteStart.test(n[0])) break;
+          continue;
         }
       }
-      return {
-        type: "heading",
-        raw: cap[0],
-        depth: cap[1].length,
-        text,
-        tokens: this.lexer.inline(text)
-      };
+      return { type: "blockquote", raw: r, tokens: i, text: s };
     }
   }
-  hr(src) {
-    const cap = this.rules.block.hr.exec(src);
-    if (cap) {
-      return {
-        type: "hr",
-        raw: rtrim(cap[0], "\n")
-      };
-    }
-  }
-  blockquote(src) {
-    const cap = this.rules.block.blockquote.exec(src);
-    if (cap) {
-      let lines = rtrim(cap[0], "\n").split("\n");
-      let raw = "";
-      let text = "";
-      const tokens = [];
-      while (lines.length > 0) {
-        let inBlockquote = false;
-        const currentLines = [];
-        let i;
-        for (i = 0; i < lines.length; i++) {
-          if (/^ {0,3}>/.test(lines[i])) {
-            currentLines.push(lines[i]);
-            inBlockquote = true;
-          } else if (!inBlockquote) {
-            currentLines.push(lines[i]);
-          } else {
+  list(e) {
+    var _a4;
+    let t = this.rules.block.list.exec(e);
+    if (t) {
+      if (!this.options.pedantic && ((_a4 = this.lexer.state.lastToken) == null ? void 0 : _a4.type) === "text" && !this.rules.other.listInterruptsParagraph.test(e)) return;
+      let n = e, r = () => n.length - e.length, s = t[1].trim(), i = s.length > 1, o = { type: "list", raw: "", ordered: i, start: i ? +s.slice(0, -1) : "", loose: false, items: [] };
+      s = i ? `\\d{1,9}\\${s.slice(-1)}` : `\\${s}`, this.options.pedantic && (s = i ? s : "[*+-]");
+      let l = this.rules.other.listItemRegex(s), c = false;
+      for (; e; ) {
+        let b = false, f = "";
+        if (!(t = l.exec(e)) || this.rules.block.hr.test(e)) break;
+        let k = r();
+        e = e.substring(t[0].length);
+        let h = t[2].split(`
+`, 1)[0], R = t[1].length, d = this.options.pedantic ? Y(h, R) : h.replace(this.rules.other.leadingSpaceTab, (M) => Y(M, R)), m = e.split(`
+`, 1)[0], w = this.rules.other.blankLine.test(d), T = 0;
+        if (this.options.pedantic ? (T = 2, f = d.replace(this.rules.other.leadingSpaceTab, "")) : w ? T = R + 1 : (T = d.search(this.rules.other.nonSpaceChar), T = T > 4 ? 1 : T, f = d.slice(T), d = f, T += R), w && this.rules.other.blankLine.test(m)) {
+          do
+            e = e.substring(m.length + 1), m = e.split(`
+`, 1)[0];
+          while (e && this.rules.other.blankLine.test(m));
+          b = true;
+        }
+        if (!b) {
+          let M = this.rules.other.nextBulletRegex(T), A = this.rules.other.hrRegex(T), $ = this.rules.other.fencesBeginRegex(T), q = this.options.pedantic ? this.rules.other.pedanticHeadingBeginRegex(T) : this.rules.other.headingBeginRegex(T), le = this.rules.other.htmlBeginRegex(T), G = this.rules.other.blockquoteBeginRegex(T), C = false, D = this.options.pedantic ? -2 : -1, Q = 0, U = 0, K = "", Te = 0;
+          for (; e; ) {
+            let Fe = e.split(`
+`, 1)[0], N;
+            if (m = Fe, this.options.pedantic ? (m = m.replace(this.rules.other.listReplaceNesting, "  "), N = m) : N = m.replace(this.rules.other.leadingSpaceTab, (Z) => Y(Z)), $.test(m) || q.test(m) || le.test(m) || G.test(m) || M.test(m) || A.test(m)) break;
+            if (N.search(this.rules.other.nonSpaceChar) >= T || this.rules.other.blankLine.test(m)) f += `
+` + N.slice(T), C = false;
+            else {
+              if (w) break;
+              if (!this.options.pedantic && !C && K !== "?") {
+                for (let y of f.slice(Te).split(`
+`)) K = _n(K, y, this.rules);
+                if (Te = f.length + 1, K && K !== "?") break;
+              }
+              if (D > -2 && U <= f.length) {
+                for (let y of f.slice(U).split(`
+`)) {
+                  let te = y.search(this.rules.other.nonSpaceChar);
+                  if (D >= 0 && te >= 0 && (te >= D + 4 || !this.rules.other.listTextInterrupt.test(y.slice(te)))) continue;
+                  D = -1;
+                  let v = y.includes("	") ? y : Rt(y, A, this.rules), ue = v.search(this.rules.other.nonSpaceChar);
+                  if (ue < 0 || ue > 3) continue;
+                  let ye = v.slice(ue);
+                  if (!this.rules.other.listTextInterrupt.test(ye)) D = y.length - ye.length, Q = v === y ? D + 4 : 0;
+                  else if ("`~<".includes(ye[0])) {
+                    D = -2;
+                    break;
+                  }
+                }
+                U = f.length + 1;
+              }
+              let Z = d;
+              if (!this.options.pedantic && !f.includes(`
+`) && !d.includes("	") && (Z = Rt(d, A, this.rules), this.rules.other.blankLine.test(Z))) break;
+              let we = !C && Z.replace(this.rules.other.tabCharGlobal, "    ").search(this.rules.other.nonSpaceChar) >= 4;
+              if (!C) {
+                if (we && D < 0 || $.test(Z) || q.test(Z) || le.test(Z) || A.test(Z)) break;
+                if (!this.options.pedantic) {
+                  let y = d.replace(this.rules.other.nestedContainerMarkers, "");
+                  if (this.rules.block.fences.test(y) || this.rules.block.heading.test(y) || this.rules.block.hr.test(y)) break;
+                }
+              }
+              let Ge = !this.options.pedantic && this.rules.other.listSetextUnderline.test(m) && (we || C || !m.includes("	") && this.rules.block.lheading.test(`${d}
+${m}`)) ? " ".repeat(we ? Q : D >= 0 && !Q ? 0 : 4) + m.trimStart() : m, Pe = !this.options.pedantic && !C && N.startsWith("    ") ? this.rules.block.list.exec(d) : null;
+              if (Pe == null ? void 0 : Pe[2]) {
+                let y = Pe[1].length, te = Pe[2].replace(this.rules.other.leadingSpaceTab, (ue) => Y(ue, y)), v = te.search(this.rules.other.nonSpaceChar);
+                v > 0 && v <= 4 && !this.rules.other.nestedBlockMarker.test(te.slice(v)) && N.search(this.rules.other.nonSpaceChar) >= y + v && this.rules.other.listInterruptsParagraph.test(N.slice(y + v)) && (Ge = `    ${N}`);
+              }
+              f += `
+` + Ge, U = f.length + 1, Te = U, C = true;
+            }
+            w = this.rules.other.blankLine.test(m), e = e.substring(Fe.length + 1), d = N.slice(T);
+          }
+        }
+        let z = n.slice(k, r());
+        o.loose || (c ? o.loose = true : this.rules.other.doubleBlankLine.test(z) && (c = true)), o.items.push({ type: "list_item", raw: z, task: !!this.options.gfm && this.rules.other.listIsTask.test(f), loose: false, text: f, tokens: [] });
+      }
+      let p = o.items.at(-1);
+      if (p) p.raw = be(p.raw), p.text = be(p.text);
+      else return;
+      o.raw = be(n.slice(0, r()));
+      let u = [], x = this.lexer.state.top;
+      for (let b of o.items) if (this.lexer.state.top = false, u.push(this.lexer.inlineQueue.length), b.tokens = this.lexer.blockTokens(b.text, []), !o.loose) {
+        let f = b.tokens.filter((h) => h.type === "space"), k = f.length > 0 && f.some((h) => this.rules.other.anyLine.test(h.raw));
+        o.loose = k;
+      }
+      this.lexer.state.top = x;
+      for (let b = 0; b < o.items.length; b++) {
+        let f = o.items[b], k = f.tokens[0];
+        if (f.task && ((k == null ? void 0 : k.type) === "text" || (k == null ? void 0 : k.type) === "paragraph")) {
+          f.text = f.text.replace(this.rules.other.listReplaceTask, ""), k.raw = k.raw.replace(this.rules.other.listReplaceTask, ""), k.text = k.text.replace(this.rules.other.listReplaceTask, "");
+          let h = this.lexer.inlineQueue;
+          for (let d = u[b]; d < h.length; d++) if (h[d].tokens === k.tokens) {
+            h[d].src = h[d].src.replace(this.rules.other.listReplaceTask, "");
             break;
           }
-        }
-        lines = lines.slice(i);
-        const currentRaw = currentLines.join("\n");
-        const currentText = currentRaw.replace(/\n {0,3}((?:=+|-+) *)(?=\n|$)/g, "\n    $1").replace(/^ {0,3}>[ \t]?/gm, "");
-        raw = raw ? `${raw}
-${currentRaw}` : currentRaw;
-        text = text ? `${text}
-${currentText}` : currentText;
-        const top = this.lexer.state.top;
-        this.lexer.state.top = true;
-        this.lexer.blockTokens(currentText, tokens, true);
-        this.lexer.state.top = top;
-        if (lines.length === 0) {
-          break;
-        }
-        const lastToken = tokens[tokens.length - 1];
-        if ((lastToken == null ? void 0 : lastToken.type) === "code") {
-          break;
-        } else if ((lastToken == null ? void 0 : lastToken.type) === "blockquote") {
-          const oldToken = lastToken;
-          const newText = oldToken.raw + "\n" + lines.join("\n");
-          const newToken = this.blockquote(newText);
-          tokens[tokens.length - 1] = newToken;
-          raw = raw.substring(0, raw.length - oldToken.raw.length) + newToken.raw;
-          text = text.substring(0, text.length - oldToken.text.length) + newToken.text;
-          break;
-        } else if ((lastToken == null ? void 0 : lastToken.type) === "list") {
-          const oldToken = lastToken;
-          const newText = oldToken.raw + "\n" + lines.join("\n");
-          const newToken = this.list(newText);
-          tokens[tokens.length - 1] = newToken;
-          raw = raw.substring(0, raw.length - lastToken.raw.length) + newToken.raw;
-          text = text.substring(0, text.length - oldToken.raw.length) + newToken.raw;
-          lines = newText.substring(tokens[tokens.length - 1].raw.length).split("\n");
-          continue;
-        }
+          let R = this.rules.other.listTaskCheckbox.exec(f.raw);
+          if (R) {
+            let d = { type: "checkbox", raw: R[0] + " ", checked: R[0] !== "[ ]" };
+            f.checked = d.checked, o.loose ? k.tokens ? (k.raw = d.raw + k.raw, k.text = d.raw + k.text, k.tokens.unshift(d)) : f.tokens.unshift({ type: "paragraph", raw: d.raw, text: d.raw, tokens: [d] }) : f.tokens.unshift(d);
+          }
+        } else f.task && (f.task = false);
       }
-      return {
-        type: "blockquote",
-        raw,
-        tokens,
-        text
-      };
+      if (o.loose) for (let b of o.items) {
+        b.loose = true;
+        for (let f of b.tokens) f.type === "text" && (f.type = "paragraph");
+      }
+      return o;
     }
   }
-  list(src) {
-    let cap = this.rules.block.list.exec(src);
-    if (cap) {
-      let bull = cap[1].trim();
-      const isordered = bull.length > 1;
-      const list2 = {
-        type: "list",
-        raw: "",
-        ordered: isordered,
-        start: isordered ? +bull.slice(0, -1) : "",
-        loose: false,
-        items: []
-      };
-      bull = isordered ? `\\d{1,9}\\${bull.slice(-1)}` : `\\${bull}`;
+  html(e) {
+    var _a4;
+    let t = this.rules.block.html.exec(e);
+    if (t) {
+      let n = (_a4 = this.lexer.state.lastToken) == null ? void 0 : _a4.type;
+      if (!this.options.pedantic && (n === "paragraph" || n === "text") && !this.rules.other.htmlBeginRegex(4).test(e)) return;
+      let r = je(t[0]);
+      return { type: "html", block: true, raw: r, pre: t[1] === "pre" || t[1] === "script" || t[1] === "style", text: r };
+    }
+  }
+  def(e) {
+    let t = this.rules.block.def.exec(e);
+    if (t) {
+      if (!this.rules.other.startAngleBracket.test(t[2]) && Ne(t[2], "()") !== -1) return;
+      let n = ae(t[1], this.options.pedantic), r = t[2] ? t[2].replace(this.rules.other.hrefBrackets, "$1").replace(this.rules.inline.anyPunctuation, "$1") : "", s = t[3] ? t[3].substring(1, t[3].length - 1).replace(this.rules.inline.anyPunctuation, "$1") : t[3];
+      return { type: "def", tag: n, raw: H(t[0], `
+`), href: r, title: s };
+    }
+  }
+  table(e) {
+    var _a4;
+    let t, n;
+    if (this.options.gfm && !this.options.pedantic) {
+      let o = this.rules.other.tableHeader.exec(e);
+      if (!o || !this.rules.other.tableDelimiter.test(o[2]) || (t = me(o[1]), n = o[2].replace(this.rules.other.tableAlignChars, "").split("|"), t.length !== n.length)) return;
+    }
+    let r = this.rules.block.table.exec(e);
+    if (!r || !this.rules.other.tableDelimiter.test(r[2])) return;
+    t != null ? t : t = me(r[1]), n != null ? n : n = r[2].replace(this.rules.other.tableAlignChars, "").split("|");
+    let s = this.rules.other.tableContent.test((_a4 = r[3]) != null ? _a4 : "") ? r[3].replace(this.rules.other.tableRowBlankLine, "").split(`
+`) : [], i = { type: "table", raw: H(r[0], `
+`), header: [], align: [], rows: [] };
+    if (t.length === n.length) {
+      for (let o of n) this.rules.other.tableAlignRight.test(o) ? i.align.push("right") : this.rules.other.tableAlignCenter.test(o) ? i.align.push("center") : this.rules.other.tableAlignLeft.test(o) ? i.align.push("left") : i.align.push(null);
+      for (let o = 0; o < t.length; o++) i.header.push({ text: t[o], tokens: this.lexer.inline(t[o]), header: true, align: i.align[o] });
+      for (let o of s) i.rows.push(me(o, i.header.length).map((l, c) => ({ text: l, tokens: this.lexer.inline(l), header: false, align: i.align[c] })));
+      return i;
+    }
+  }
+  lheading(e) {
+    var _a4, _b;
+    let n = (!this.options.pedantic && ((_b = (_a4 = this.lexer) == null ? void 0 : _a4.state.lastToken) == null ? void 0 : _b.type) === "def" ? this.rules.block.lheadingAfterDef : this.rules.block.lheading).exec(e);
+    if (n) {
+      let r = n[1].trim();
+      return !this.options.pedantic && r.includes(`
+`) && (r = r.replace(this.rules.other.setextContinuationIndent, `
+`)), { type: "heading", raw: H(n[0], `
+`), depth: n[2].charAt(0) === "=" ? 1 : 2, text: r, tokens: this.lexer.inline(r) };
+    }
+  }
+  paragraph(e) {
+    let t = this.rules.block.paragraph.exec(e);
+    if (t) {
+      let n = t[1].charAt(t[1].length - 1) === `
+` ? t[1].slice(0, -1) : t[1], r = n.indexOf(`
+`) === -1 && n.charCodeAt(0) > 32 ? n : n.replace(this.rules.other.leadingSpaceTabGlobal, "");
+      return { type: "paragraph", raw: t[0], text: r, tokens: this.lexer.inline(r) };
+    }
+  }
+  text(e) {
+    let t = this.rules.block.text.exec(e);
+    if (t) {
+      let n = t[0], r = t[0], s = this.rules.other.textIndentedContinuation.exec(e.slice(n.length));
+      return s && (n += s[0], r += s[0].replace(this.rules.other.codeRemoveIndent, "")), { type: "text", raw: n, text: r, tokens: this.lexer.inline(r) };
+    }
+  }
+  escape(e) {
+    if (e.charCodeAt(0) !== 92) return;
+    let t = this.rules.inline.escape.exec(e);
+    if (t) return { type: "escape", raw: t[0], text: t[1] };
+  }
+  tag(e) {
+    if (e.charCodeAt(0) !== 60) return;
+    let t = this.rules.inline.tag.exec(e);
+    if (t) return !this.lexer.state.inLink && this.rules.other.startATag.test(t[0]) ? this.lexer.state.inLink = true : this.lexer.state.inLink && this.rules.other.endATag.test(t[0]) && (this.lexer.state.inLink = false), !this.lexer.state.inRawBlock && this.rules.other.startPreScriptTag.test(t[0]) ? this.lexer.state.inRawBlock = true : this.lexer.state.inRawBlock && this.rules.other.endPreScriptTag.test(t[0]) && (this.lexer.state.inRawBlock = false), { type: "html", raw: t[0], inLink: this.lexer.state.inLink, inRawBlock: this.lexer.state.inRawBlock, block: false, text: t[0] };
+  }
+  link(e) {
+    if (this.lexer.state.linkParenPossible === false) return;
+    let t = e.charCodeAt(0);
+    if (t !== 91 && t !== 33) return;
+    let n = this.rules.inline.link.exec(e);
+    if (n) {
+      let r = n[0].charAt(0) === "!" ? 2 : 1;
+      if (!this.options.pedantic && Ot(e, n[1], r, this.rules)) return;
+      let s = n[2].trim();
+      if (!this.options.pedantic && this.rules.other.startAngleBracket.test(s)) {
+        if (!this.rules.other.endAngleBracket.test(s)) return;
+        let c = H(s.slice(0, -1), "\\");
+        if ((s.length - c.length) % 2 === 0) return;
+      } else {
+        let c = Ne(n[2], "()");
+        if (c === -2) return;
+        if (c > -1) {
+          let u = (n[0].charAt(0) === "!" ? 5 : 4) + n[1].length + c;
+          n[2] = n[2].substring(0, c), n[0] = n[0].substring(0, u).trim(), n[3] = "";
+        }
+      }
+      let i = H(n[0].slice(0, -1), "\\");
+      if ((n[0].length - i.length) % 2 === 0) return;
+      let o = n[2], l = "";
       if (this.options.pedantic) {
-        bull = isordered ? bull : "[*+-]";
-      }
-      const itemRegex = new RegExp(`^( {0,3}${bull})((?:[	 ][^\\n]*)?(?:\\n|$))`);
-      let endsWithBlankLine = false;
-      while (src) {
-        let endEarly = false;
-        let raw = "";
-        let itemContents = "";
-        if (!(cap = itemRegex.exec(src))) {
-          break;
-        }
-        if (this.rules.block.hr.test(src)) {
-          break;
-        }
-        raw = cap[0];
-        src = src.substring(raw.length);
-        let line = cap[2].split("\n", 1)[0].replace(/^\t+/, (t) => " ".repeat(3 * t.length));
-        let nextLine = src.split("\n", 1)[0];
-        let blankLine = !line.trim();
-        let indent = 0;
-        if (this.options.pedantic) {
-          indent = 2;
-          itemContents = line.trimStart();
-        } else if (blankLine) {
-          indent = cap[1].length + 1;
-        } else {
-          indent = cap[2].search(/[^ ]/);
-          indent = indent > 4 ? 1 : indent;
-          itemContents = line.slice(indent);
-          indent += cap[1].length;
-        }
-        if (blankLine && /^[ \t]*$/.test(nextLine)) {
-          raw += nextLine + "\n";
-          src = src.substring(nextLine.length + 1);
-          endEarly = true;
-        }
-        if (!endEarly) {
-          const nextBulletRegex = new RegExp(`^ {0,${Math.min(3, indent - 1)}}(?:[*+-]|\\d{1,9}[.)])((?:[ 	][^\\n]*)?(?:\\n|$))`);
-          const hrRegex = new RegExp(`^ {0,${Math.min(3, indent - 1)}}((?:- *){3,}|(?:_ *){3,}|(?:\\* *){3,})(?:\\n+|$)`);
-          const fencesBeginRegex = new RegExp(`^ {0,${Math.min(3, indent - 1)}}(?:\`\`\`|~~~)`);
-          const headingBeginRegex = new RegExp(`^ {0,${Math.min(3, indent - 1)}}#`);
-          const htmlBeginRegex = new RegExp(`^ {0,${Math.min(3, indent - 1)}}<(?:[a-z].*>|!--)`, "i");
-          while (src) {
-            const rawLine = src.split("\n", 1)[0];
-            let nextLineWithoutTabs;
-            nextLine = rawLine;
-            if (this.options.pedantic) {
-              nextLine = nextLine.replace(/^ {1,4}(?=( {4})*[^ ])/g, "  ");
-              nextLineWithoutTabs = nextLine;
-            } else {
-              nextLineWithoutTabs = nextLine.replace(/\t/g, "    ");
-            }
-            if (fencesBeginRegex.test(nextLine)) {
-              break;
-            }
-            if (headingBeginRegex.test(nextLine)) {
-              break;
-            }
-            if (htmlBeginRegex.test(nextLine)) {
-              break;
-            }
-            if (nextBulletRegex.test(nextLine)) {
-              break;
-            }
-            if (hrRegex.test(nextLine)) {
-              break;
-            }
-            if (nextLineWithoutTabs.search(/[^ ]/) >= indent || !nextLine.trim()) {
-              itemContents += "\n" + nextLineWithoutTabs.slice(indent);
-            } else {
-              if (blankLine) {
-                break;
-              }
-              if (line.replace(/\t/g, "    ").search(/[^ ]/) >= 4) {
-                break;
-              }
-              if (fencesBeginRegex.test(line)) {
-                break;
-              }
-              if (headingBeginRegex.test(line)) {
-                break;
-              }
-              if (hrRegex.test(line)) {
-                break;
-              }
-              itemContents += "\n" + nextLine;
-            }
-            if (!blankLine && !nextLine.trim()) {
-              blankLine = true;
-            }
-            raw += rawLine + "\n";
-            src = src.substring(rawLine.length + 1);
-            line = nextLineWithoutTabs.slice(indent);
-          }
-        }
-        if (!list2.loose) {
-          if (endsWithBlankLine) {
-            list2.loose = true;
-          } else if (/\n[ \t]*\n[ \t]*$/.test(raw)) {
-            endsWithBlankLine = true;
-          }
-        }
-        let istask = null;
-        let ischecked;
-        if (this.options.gfm) {
-          istask = /^\[[ xX]\] /.exec(itemContents);
-          if (istask) {
-            ischecked = istask[0] !== "[ ] ";
-            itemContents = itemContents.replace(/^\[[ xX]\] +/, "");
-          }
-        }
-        list2.items.push({
-          type: "list_item",
-          raw,
-          task: !!istask,
-          checked: ischecked,
-          loose: false,
-          text: itemContents,
-          tokens: []
-        });
-        list2.raw += raw;
-      }
-      list2.items[list2.items.length - 1].raw = list2.items[list2.items.length - 1].raw.trimEnd();
-      list2.items[list2.items.length - 1].text = list2.items[list2.items.length - 1].text.trimEnd();
-      list2.raw = list2.raw.trimEnd();
-      for (let i = 0; i < list2.items.length; i++) {
-        this.lexer.state.top = false;
-        list2.items[i].tokens = this.lexer.blockTokens(list2.items[i].text, []);
-        if (!list2.loose) {
-          const spacers = list2.items[i].tokens.filter((t) => t.type === "space");
-          const hasMultipleLineBreaks = spacers.length > 0 && spacers.some((t) => /\n.*\n/.test(t.raw));
-          list2.loose = hasMultipleLineBreaks;
-        }
-      }
-      if (list2.loose) {
-        for (let i = 0; i < list2.items.length; i++) {
-          list2.items[i].loose = true;
-        }
-      }
-      return list2;
+        let c = this.rules.other.pedanticHrefTitle.exec(o);
+        c && (o = c[1], l = c[3]);
+      } else l = n[3] ? n[3].slice(1, -1) : "";
+      return this.options.pedantic && (o = o.trim()), this.rules.other.startAngleBracket.test(o) && (this.options.pedantic && !this.rules.other.endAngleBracket.test(s) ? o = o.slice(1) : o = o.slice(1, -1)), bt(n, { href: o && o.replace(this.rules.inline.anyPunctuation, "$1"), title: l && l.replace(this.rules.inline.anyPunctuation, "$1") }, n[0], this.lexer, this.rules);
     }
   }
-  html(src) {
-    const cap = this.rules.block.html.exec(src);
-    if (cap) {
-      const token = {
-        type: "html",
-        block: true,
-        raw: cap[0],
-        pre: cap[1] === "pre" || cap[1] === "script" || cap[1] === "style",
-        text: cap[0]
-      };
-      return token;
-    }
-  }
-  def(src) {
-    const cap = this.rules.block.def.exec(src);
-    if (cap) {
-      const tag2 = cap[1].toLowerCase().replace(/\s+/g, " ");
-      const href = cap[2] ? cap[2].replace(/^<(.*)>$/, "$1").replace(this.rules.inline.anyPunctuation, "$1") : "";
-      const title = cap[3] ? cap[3].substring(1, cap[3].length - 1).replace(this.rules.inline.anyPunctuation, "$1") : cap[3];
-      return {
-        type: "def",
-        tag: tag2,
-        raw: cap[0],
-        href,
-        title
-      };
-    }
-  }
-  table(src) {
-    const cap = this.rules.block.table.exec(src);
-    if (!cap) {
-      return;
-    }
-    if (!/[:|]/.test(cap[2])) {
-      return;
-    }
-    const headers = splitCells(cap[1]);
-    const aligns = cap[2].replace(/^\||\| *$/g, "").split("|");
-    const rows = cap[3] && cap[3].trim() ? cap[3].replace(/\n[ \t]*$/, "").split("\n") : [];
-    const item = {
-      type: "table",
-      raw: cap[0],
-      header: [],
-      align: [],
-      rows: []
-    };
-    if (headers.length !== aligns.length) {
-      return;
-    }
-    for (const align of aligns) {
-      if (/^ *-+: *$/.test(align)) {
-        item.align.push("right");
-      } else if (/^ *:-+: *$/.test(align)) {
-        item.align.push("center");
-      } else if (/^ *:-+ *$/.test(align)) {
-        item.align.push("left");
-      } else {
-        item.align.push(null);
+  reflink(e, t) {
+    let n = e.charCodeAt(0);
+    if (n !== 91 && n !== 33) return;
+    let r;
+    if ((r = this.rules.inline.reflink.exec(e)) || (r = this.rules.inline.nolink.exec(e))) {
+      let s = r[0].charAt(0) === "!" ? 2 : 1;
+      if (!this.options.pedantic && Ot(e, r[1], s, this.rules)) return;
+      let i = t[ae(r[2] || r[1], this.options.pedantic)];
+      if (!i) {
+        let o = r[0].charAt(0);
+        return { type: "text", raw: o, text: o };
       }
-    }
-    for (let i = 0; i < headers.length; i++) {
-      item.header.push({
-        text: headers[i],
-        tokens: this.lexer.inline(headers[i]),
-        header: true,
-        align: item.align[i]
-      });
-    }
-    for (const row of rows) {
-      item.rows.push(splitCells(row, item.header.length).map((cell, i) => {
-        return {
-          text: cell,
-          tokens: this.lexer.inline(cell),
-          header: false,
-          align: item.align[i]
-        };
-      }));
-    }
-    return item;
-  }
-  lheading(src) {
-    const cap = this.rules.block.lheading.exec(src);
-    if (cap) {
-      return {
-        type: "heading",
-        raw: cap[0],
-        depth: cap[2].charAt(0) === "=" ? 1 : 2,
-        text: cap[1],
-        tokens: this.lexer.inline(cap[1])
-      };
+      return bt(r, i, r[0], this.lexer, this.rules);
     }
   }
-  paragraph(src) {
-    const cap = this.rules.block.paragraph.exec(src);
-    if (cap) {
-      const text = cap[1].charAt(cap[1].length - 1) === "\n" ? cap[1].slice(0, -1) : cap[1];
-      return {
-        type: "paragraph",
-        raw: cap[0],
-        text,
-        tokens: this.lexer.inline(text)
-      };
-    }
-  }
-  text(src) {
-    const cap = this.rules.block.text.exec(src);
-    if (cap) {
-      return {
-        type: "text",
-        raw: cap[0],
-        text: cap[0],
-        tokens: this.lexer.inline(cap[0])
-      };
-    }
-  }
-  escape(src) {
-    const cap = this.rules.inline.escape.exec(src);
-    if (cap) {
-      return {
-        type: "escape",
-        raw: cap[0],
-        text: escape$1(cap[1])
-      };
-    }
-  }
-  tag(src) {
-    const cap = this.rules.inline.tag.exec(src);
-    if (cap) {
-      if (!this.lexer.state.inLink && /^<a /i.test(cap[0])) {
-        this.lexer.state.inLink = true;
-      } else if (this.lexer.state.inLink && /^<\/a>/i.test(cap[0])) {
-        this.lexer.state.inLink = false;
-      }
-      if (!this.lexer.state.inRawBlock && /^<(pre|code|kbd|script)(\s|>)/i.test(cap[0])) {
-        this.lexer.state.inRawBlock = true;
-      } else if (this.lexer.state.inRawBlock && /^<\/(pre|code|kbd|script)(\s|>)/i.test(cap[0])) {
-        this.lexer.state.inRawBlock = false;
-      }
-      return {
-        type: "html",
-        raw: cap[0],
-        inLink: this.lexer.state.inLink,
-        inRawBlock: this.lexer.state.inRawBlock,
-        block: false,
-        text: cap[0]
-      };
-    }
-  }
-  link(src) {
-    const cap = this.rules.inline.link.exec(src);
-    if (cap) {
-      const trimmedUrl = cap[2].trim();
-      if (!this.options.pedantic && /^</.test(trimmedUrl)) {
-        if (!/>$/.test(trimmedUrl)) {
-          return;
+  emStrong(e, t, n = "") {
+    var _a4;
+    let r = this.rules.inline.emStrongLDelim.exec(e);
+    if (!r || !r[1] && !r[2] && !r[3] && !r[4]) return;
+    let s = r[0][0], i = n === s, o = t.length - e.length, l = o;
+    for (; !this.options.pedantic && l > 0 && t[l - 1] === s; ) l--;
+    let c = (_a4 = [...t.slice(Math.max(0, l - 2), l)].at(-1)) != null ? _a4 : "", p = c === "*" || c === "_" || this.rules.inline.punctuation.test(c);
+    l < o && (n = c);
+    let u = l < o ? p : n === "*" || n === "_" || this.rules.inline.punctuation.test(n);
+    if (r[4] && this.rules.other.unicodeAlphaNumeric.test(n)) return;
+    let x = r[1] || r[3] || "";
+    if (!x || !n || u) {
+      let b = [...r[0]].length - 1, f, k, h = b, R = 0, d = 0, m = 0, w = 0, T = s === "*" ? "_" : "*", z = o - l + b, M = !this.options.pedantic && !!c.trim() && (!!x || s === "*" && !p);
+      if (s !== "*" && s !== "_") return;
+      let A = s === "*" ? this.rules.inline.emStrongRDelimAst : this.rules.inline.emStrongRDelimUnd, $ = Re(this, t, s), q = t.length - e.length + b;
+      if ($ < q) return;
+      t = t.slice(-1 * e.length + b);
+      let le = $ - q;
+      for (A.lastIndex = 0; (r = A.exec(t)) !== null && !(r.index > le); ) {
+        if (f = r[1] || r[2] || r[3] || r[4] || r[5] || r[6], !f) continue;
+        k = [...f].length;
+        let G = k > h - b, C = k <= d && !!((m + k) % 3 || !(m % 3 || k % 3));
+        if (C) {
+          for (; w < r.index && t[w] !== T; ) w++;
+          C = w >= r.index;
         }
-        const rtrimSlash = rtrim(trimmedUrl.slice(0, -1), "\\");
-        if ((trimmedUrl.length - rtrimSlash.length) % 2 === 0) {
-          return;
-        }
-      } else {
-        const lastParenIndex = findClosingBracket(cap[2], "()");
-        if (lastParenIndex > -1) {
-          const start = cap[0].indexOf("!") === 0 ? 5 : 4;
-          const linkLen = start + cap[1].length + lastParenIndex;
-          cap[2] = cap[2].substring(0, lastParenIndex);
-          cap[0] = cap[0].substring(0, linkLen).trim();
-          cap[3] = "";
-        }
-      }
-      let href = cap[2];
-      let title = "";
-      if (this.options.pedantic) {
-        const link2 = /^([^'"]*[^\s])\s+(['"])(.*)\2/.exec(href);
-        if (link2) {
-          href = link2[1];
-          title = link2[3];
-        }
-      } else {
-        title = cap[3] ? cap[3].slice(1, -1) : "";
-      }
-      href = href.trim();
-      if (/^</.test(href)) {
-        if (this.options.pedantic && !/>$/.test(trimmedUrl)) {
-          href = href.slice(1);
-        } else {
-          href = href.slice(1, -1);
-        }
-      }
-      return outputLink(cap, {
-        href: href ? href.replace(this.rules.inline.anyPunctuation, "$1") : href,
-        title: title ? title.replace(this.rules.inline.anyPunctuation, "$1") : title
-      }, cap[0], this.lexer);
-    }
-  }
-  reflink(src, links) {
-    let cap;
-    if ((cap = this.rules.inline.reflink.exec(src)) || (cap = this.rules.inline.nolink.exec(src))) {
-      const linkString = (cap[2] || cap[1]).replace(/\s+/g, " ");
-      const link2 = links[linkString.toLowerCase()];
-      if (!link2) {
-        const text = cap[0].charAt(0);
-        return {
-          type: "text",
-          raw: text,
-          text
-        };
-      }
-      return outputLink(cap, link2, cap[0], this.lexer);
-    }
-  }
-  emStrong(src, maskedSrc, prevChar = "") {
-    let match = this.rules.inline.emStrongLDelim.exec(src);
-    if (!match)
-      return;
-    if (match[3] && prevChar.match(/[\p{L}\p{N}]/u))
-      return;
-    const nextChar = match[1] || match[2] || "";
-    if (!nextChar || !prevChar || this.rules.inline.punctuation.exec(prevChar)) {
-      const lLength = [...match[0]].length - 1;
-      let rDelim, rLength, delimTotal = lLength, midDelimTotal = 0;
-      const endReg = match[0][0] === "*" ? this.rules.inline.emStrongRDelimAst : this.rules.inline.emStrongRDelimUnd;
-      endReg.lastIndex = 0;
-      maskedSrc = maskedSrc.slice(-1 * src.length + lLength);
-      while ((match = endReg.exec(maskedSrc)) != null) {
-        rDelim = match[1] || match[2] || match[3] || match[4] || match[5] || match[6];
-        if (!rDelim)
+        if (r[3] || r[4]) {
+          h += k;
           continue;
-        rLength = [...rDelim].length;
-        if (match[3] || match[4]) {
-          delimTotal += rLength;
+        } else if ((r[5] || r[6] || M && G) && z % 3 && !((z + k) % 3)) {
+          if (i && (r[5] || r[6])) break;
+          C ? (R -= k, d -= k) : (R += k, !this.options.pedantic && (r[5] || r[6]) && (d += k, m = k));
           continue;
-        } else if (match[5] || match[6]) {
-          if (lLength % 3 && !((lLength + rLength) % 3)) {
-            midDelimTotal += rLength;
-            continue;
-          }
         }
-        delimTotal -= rLength;
-        if (delimTotal > 0)
+        if (C && h <= k) break;
+        if (h -= k, G && (d = 0), h > 0) continue;
+        k = Math.min(k, k + h + R);
+        let D = [...r[0]][0].length, Q = e.slice(0, b + r.index + D + k);
+        if (Math.min(b, k) % 2) {
+          let K = Q.slice(1, -1);
+          return { type: "em", raw: Q, text: K, tokens: this.lexer.inlineTokens(K) };
+        }
+        let U = Q.slice(2, -2);
+        return { type: "strong", raw: Q, text: U, tokens: this.lexer.inlineTokens(U) };
+      }
+    }
+  }
+  codespan(e) {
+    if (e.charCodeAt(0) !== 96) return;
+    let t = this.rules.inline.code.exec(e);
+    if (t) {
+      let n = t[2].replace(this.rules.other.newLineCharGlobal, " "), r = this.rules.other.nonSpaceChar.test(n), s = this.rules.other.startingSpaceChar.test(n) && this.rules.other.endingSpaceChar.test(n);
+      return r && s && (n = n.substring(1, n.length - 1)), { type: "codespan", raw: t[0], text: n };
+    }
+  }
+  br(e) {
+    let t = e.charCodeAt(0);
+    if (t !== 32 && t !== 92 && t !== 10) return;
+    let n = this.rules.inline.br.exec(e);
+    if (n) return { type: "br", raw: n[0] };
+  }
+  del(e, t, n = "") {
+    if (e.charCodeAt(0) !== 126) return;
+    let r = this.rules.inline.delLDelim.exec(e);
+    if (!r) return;
+    if (!(r[1] || "") || !n || this.rules.inline.punctuation.test(n)) {
+      let i = [...r[0]].length - 1, o, l, c = i, p = this.rules.inline.delRDelim, u = Oe(this, t), x = t.length - e.length + i;
+      if (u < x) return;
+      t = t.slice(-1 * e.length + i);
+      let b = u - x;
+      for (p.lastIndex = 0; (r = p.exec(t)) !== null && !(r.index > b); ) {
+        if (o = r[1] || r[2] || r[3] || r[4] || r[5] || r[6], !o || (l = [...o].length, l !== i)) continue;
+        if (r[3] || r[4]) {
+          c += l;
           continue;
-        rLength = Math.min(rLength, rLength + delimTotal + midDelimTotal);
-        const lastCharLength = [...match[0]][0].length;
-        const raw = src.slice(0, lLength + match.index + lastCharLength + rLength);
-        if (Math.min(lLength, rLength) % 2) {
-          const text2 = raw.slice(1, -1);
-          return {
-            type: "em",
-            raw,
-            text: text2,
-            tokens: this.lexer.inlineTokens(text2)
-          };
         }
-        const text = raw.slice(2, -2);
-        return {
-          type: "strong",
-          raw,
-          text,
-          tokens: this.lexer.inlineTokens(text)
-        };
+        if (c -= l, c > 0) continue;
+        l = Math.min(l, l + c);
+        let f = [...r[0]][0].length, k = e.slice(0, i + r.index + f + l), h = k.slice(i, -i);
+        return { type: "del", raw: k, text: h, tokens: this.lexer.inlineTokens(h) };
       }
     }
   }
-  codespan(src) {
-    const cap = this.rules.inline.code.exec(src);
-    if (cap) {
-      let text = cap[2].replace(/\n/g, " ");
-      const hasNonSpaceChars = /[^ ]/.test(text);
-      const hasSpaceCharsOnBothEnds = /^ /.test(text) && / $/.test(text);
-      if (hasNonSpaceChars && hasSpaceCharsOnBothEnds) {
-        text = text.substring(1, text.length - 1);
+  autolink(e) {
+    if (e.charCodeAt(0) !== 60) return;
+    let t = this.rules.inline.autolink.exec(e);
+    if (t) {
+      let n, r;
+      return t[2] === "@" ? (n = t[1], r = "mailto:" + n) : (n = t[1], r = n), { type: "link", raw: t[0], text: n, href: r, autolink: true, tokens: [{ type: "text", raw: n, text: n }] };
+    }
+  }
+  url(e) {
+    var _a4, _b;
+    let t;
+    if (t = this.rules.inline.url.exec(e)) {
+      let n, r;
+      if (t[2] === "@") n = t[0], r = "mailto:" + n;
+      else {
+        let s;
+        do
+          s = t[0], t[0] = (_b = (_a4 = this.rules.inline._backpedal.exec(t[0])) == null ? void 0 : _a4[0]) != null ? _b : "";
+        while (s !== t[0]);
+        n = t[0], t[1] === "www." ? r = "http://" + t[0] : r = t[0];
       }
-      text = escape$1(text, true);
-      return {
-        type: "codespan",
-        raw: cap[0],
-        text
-      };
+      return { type: "link", raw: t[0], text: n, href: r, autolink: true, tokens: [{ type: "text", raw: n, text: n }] };
     }
   }
-  br(src) {
-    const cap = this.rules.inline.br.exec(src);
-    if (cap) {
-      return {
-        type: "br",
-        raw: cap[0]
-      };
-    }
-  }
-  del(src) {
-    const cap = this.rules.inline.del.exec(src);
-    if (cap) {
-      return {
-        type: "del",
-        raw: cap[0],
-        text: cap[2],
-        tokens: this.lexer.inlineTokens(cap[2])
-      };
-    }
-  }
-  autolink(src) {
-    const cap = this.rules.inline.autolink.exec(src);
-    if (cap) {
-      let text, href;
-      if (cap[2] === "@") {
-        text = escape$1(cap[1]);
-        href = "mailto:" + text;
-      } else {
-        text = escape$1(cap[1]);
-        href = text;
-      }
-      return {
-        type: "link",
-        raw: cap[0],
-        text,
-        href,
-        tokens: [
-          {
-            type: "text",
-            raw: text,
-            text
-          }
-        ]
-      };
-    }
-  }
-  url(src) {
-    var _a, _b;
-    let cap;
-    if (cap = this.rules.inline.url.exec(src)) {
-      let text, href;
-      if (cap[2] === "@") {
-        text = escape$1(cap[0]);
-        href = "mailto:" + text;
-      } else {
-        let prevCapZero;
-        do {
-          prevCapZero = cap[0];
-          cap[0] = (_b = (_a = this.rules.inline._backpedal.exec(cap[0])) == null ? void 0 : _a[0]) != null ? _b : "";
-        } while (prevCapZero !== cap[0]);
-        text = escape$1(cap[0]);
-        if (cap[1] === "www.") {
-          href = "http://" + cap[0];
-        } else {
-          href = cap[0];
-        }
-      }
-      return {
-        type: "link",
-        raw: cap[0],
-        text,
-        href,
-        tokens: [
-          {
-            type: "text",
-            raw: text,
-            text
-          }
-        ]
-      };
-    }
-  }
-  inlineText(src) {
-    const cap = this.rules.inline.text.exec(src);
-    if (cap) {
-      let text;
-      if (this.lexer.state.inRawBlock) {
-        text = cap[0];
-      } else {
-        text = escape$1(cap[0]);
-      }
-      return {
-        type: "text",
-        raw: cap[0],
-        text
-      };
-    }
+  inlineText(e) {
+    return ve(e, this.rules.inline.text, this.lexer.state.inRawBlock);
   }
 };
-var newline = /^(?:[ \t]*(?:\n|$))+/;
-var blockCode = /^((?: {4}| {0,3}\t)[^\n]+(?:\n(?:[ \t]*(?:\n|$))*)?)+/;
-var fences = /^ {0,3}(`{3,}(?=[^`\n]*(?:\n|$))|~{3,})([^\n]*)(?:\n|$)(?:|([\s\S]*?)(?:\n|$))(?: {0,3}\1[~`]* *(?=\n|$)|$)/;
-var hr = /^ {0,3}((?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/;
-var heading = /^ {0,3}(#{1,6})(?=\s|$)(.*)(?:\n+|$)/;
-var bullet = /(?:[*+-]|\d{1,9}[.)])/;
-var lheading = edit(/^(?!bull |blockCode|fences|blockquote|heading|html)((?:.|\n(?!\s*?\n|bull |blockCode|fences|blockquote|heading|html))+?)\n {0,3}(=+|-+) *(?:\n+|$)/).replace(/bull/g, bullet).replace(/blockCode/g, /(?: {4}| {0,3}\t)/).replace(/fences/g, / {0,3}(?:`{3,}|~{3,})/).replace(/blockquote/g, / {0,3}>/).replace(/heading/g, / {0,3}#{1,6}/).replace(/html/g, / {0,3}<[^\n>]+>\n/).getRegex();
-var _paragraph = /^([^\n]+(?:\n(?!hr|heading|lheading|blockquote|fences|list|html|table| +\n)[^\n]+)*)/;
-var blockText = /^[^\n]+/;
-var _blockLabel = /(?!\s*\])(?:\\.|[^\[\]\\])+/;
-var def = edit(/^ {0,3}\[(label)\]: *(?:\n[ \t]*)?([^<\s][^\s]*|<.*?>)(?:(?: +(?:\n[ \t]*)?| *\n[ \t]*)(title))? *(?:\n+|$)/).replace("label", _blockLabel).replace("title", /(?:"(?:\\"?|[^"\\])*"|'[^'\n]*(?:\n[^'\n]+)*\n?'|\([^()]*\))/).getRegex();
-var list = edit(/^( {0,3}bull)([ \t][^\n]+?)?(?:\n|$)/).replace(/bull/g, bullet).getRegex();
-var _tag = "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|meta|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul";
-var _comment = /<!--(?:-?>|[\s\S]*?(?:-->|$))/;
-var html = edit("^ {0,3}(?:<(script|pre|style|textarea)[\\s>][\\s\\S]*?(?:</\\1>[^\\n]*\\n+|$)|comment[^\\n]*(\\n+|$)|<\\?[\\s\\S]*?(?:\\?>\\n*|$)|<![A-Z][\\s\\S]*?(?:>\\n*|$)|<!\\[CDATA\\[[\\s\\S]*?(?:\\]\\]>\\n*|$)|</?(tag)(?: +|\\n|/?>)[\\s\\S]*?(?:(?:\\n[ 	]*)+\\n|$)|<(?!script|pre|style|textarea)([a-z][\\w-]*)(?:attribute)*? */?>(?=[ \\t]*(?:\\n|$))[\\s\\S]*?(?:(?:\\n[ 	]*)+\\n|$)|</(?!script|pre|style|textarea)[a-z][\\w-]*\\s*>(?=[ \\t]*(?:\\n|$))[\\s\\S]*?(?:(?:\\n[ 	]*)+\\n|$))", "i").replace("comment", _comment).replace("tag", _tag).replace("attribute", / +[a-zA-Z:_][\w.:-]*(?: *= *"[^"\n]*"| *= *'[^'\n]*'| *= *[^\s"'=<>`]+)?/).getRegex();
-var paragraph = edit(_paragraph).replace("hr", hr).replace("heading", " {0,3}#{1,6}(?:\\s|$)").replace("|lheading", "").replace("|table", "").replace("blockquote", " {0,3}>").replace("fences", " {0,3}(?:`{3,}(?=[^`\\n]*\\n)|~{3,})[^\\n]*\\n").replace("list", " {0,3}(?:[*+-]|1[.)]) ").replace("html", "</?(?:tag)(?: +|\\n|/?>)|<(?:script|pre|style|textarea|!--)").replace("tag", _tag).getRegex();
-var blockquote = edit(/^( {0,3}> ?(paragraph|[^\n]*)(?:\n|$))+/).replace("paragraph", paragraph).getRegex();
-var blockNormal = {
-  blockquote,
-  code: blockCode,
-  def,
-  fences,
-  heading,
-  hr,
-  html,
-  lheading,
-  list,
-  newline,
-  paragraph,
-  table: noopTest,
-  text: blockText
-};
-var gfmTable = edit("^ *([^\\n ].*)\\n {0,3}((?:\\| *)?:?-+:? *(?:\\| *:?-+:? *)*(?:\\| *)?)(?:\\n((?:(?! *\\n|hr|heading|blockquote|code|fences|list|html).*(?:\\n|$))*)\\n*|$)").replace("hr", hr).replace("heading", " {0,3}#{1,6}(?:\\s|$)").replace("blockquote", " {0,3}>").replace("code", "(?: {4}| {0,3}	)[^\\n]").replace("fences", " {0,3}(?:`{3,}(?=[^`\\n]*\\n)|~{3,})[^\\n]*\\n").replace("list", " {0,3}(?:[*+-]|1[.)]) ").replace("html", "</?(?:tag)(?: +|\\n|/?>)|<(?:script|pre|style|textarea|!--)").replace("tag", _tag).getRegex();
-var blockGfm = {
-  ...blockNormal,
-  table: gfmTable,
-  paragraph: edit(_paragraph).replace("hr", hr).replace("heading", " {0,3}#{1,6}(?:\\s|$)").replace("|lheading", "").replace("table", gfmTable).replace("blockquote", " {0,3}>").replace("fences", " {0,3}(?:`{3,}(?=[^`\\n]*\\n)|~{3,})[^\\n]*\\n").replace("list", " {0,3}(?:[*+-]|1[.)]) ").replace("html", "</?(?:tag)(?: +|\\n|/?>)|<(?:script|pre|style|textarea|!--)").replace("tag", _tag).getRegex()
-};
-var blockPedantic = {
-  ...blockNormal,
-  html: edit(`^ *(?:comment *(?:\\n|\\s*$)|<(tag)[\\s\\S]+?</\\1> *(?:\\n{2,}|\\s*$)|<tag(?:"[^"]*"|'[^']*'|\\s[^'"/>\\s]*)*?/?> *(?:\\n{2,}|\\s*$))`).replace("comment", _comment).replace(/tag/g, "(?!(?:a|em|strong|small|s|cite|q|dfn|abbr|data|time|code|var|samp|kbd|sub|sup|i|b|u|mark|ruby|rt|rp|bdi|bdo|span|br|wbr|ins|del|img)\\b)\\w+(?!:|[^\\w\\s@]*@)\\b").getRegex(),
-  def: /^ *\[([^\]]+)\]: *<?([^\s>]+)>?(?: +(["(][^\n]+[")]))? *(?:\n+|$)/,
-  heading: /^(#{1,6})(.*)(?:\n+|$)/,
-  fences: noopTest,
-  // fences not supported
-  lheading: /^(.+?)\n {0,3}(=+|-+) *(?:\n+|$)/,
-  paragraph: edit(_paragraph).replace("hr", hr).replace("heading", " *#{1,6} *[^\n]").replace("lheading", lheading).replace("|table", "").replace("blockquote", " {0,3}>").replace("|fences", "").replace("|list", "").replace("|html", "").replace("|tag", "").getRegex()
-};
-var escape = /^\\([!"#$%&'()*+,\-./:;<=>?@\[\]\\^_`{|}~])/;
-var inlineCode = /^(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/;
-var br = /^( {2,}|\\)\n(?!\s*$)/;
-var inlineText = /^(`+|[^`])(?:(?= {2,}\n)|[\s\S]*?(?:(?=[\\<!\[`*_]|\b_|$)|[^ ](?= {2,}\n)))/;
-var _punctuation = "\\p{P}\\p{S}";
-var punctuation = edit(/^((?![*_])[\spunctuation])/, "u").replace(/punctuation/g, _punctuation).getRegex();
-var blockSkip = /\[[^[\]]*?\]\((?:\\.|[^\\\(\)]|\((?:\\.|[^\\\(\)])*\))*\)|`[^`]*?`|<[^<>]*?>/g;
-var emStrongLDelim = edit(/^(?:\*+(?:((?!\*)[punct])|[^\s*]))|^_+(?:((?!_)[punct])|([^\s_]))/, "u").replace(/punct/g, _punctuation).getRegex();
-var emStrongRDelimAst = edit("^[^_*]*?__[^_*]*?\\*[^_*]*?(?=__)|[^*]+(?=[^*])|(?!\\*)[punct](\\*+)(?=[\\s]|$)|[^punct\\s](\\*+)(?!\\*)(?=[punct\\s]|$)|(?!\\*)[punct\\s](\\*+)(?=[^punct\\s])|[\\s](\\*+)(?!\\*)(?=[punct])|(?!\\*)[punct](\\*+)(?!\\*)(?=[punct])|[^punct\\s](\\*+)(?=[^punct\\s])", "gu").replace(/punct/g, _punctuation).getRegex();
-var emStrongRDelimUnd = edit("^[^_*]*?\\*\\*[^_*]*?_[^_*]*?(?=\\*\\*)|[^_]+(?=[^_])|(?!_)[punct](_+)(?=[\\s]|$)|[^punct\\s](_+)(?!_)(?=[punct\\s]|$)|(?!_)[punct\\s](_+)(?=[^punct\\s])|[\\s](_+)(?!_)(?=[punct])|(?!_)[punct](_+)(?!_)(?=[punct])", "gu").replace(/punct/g, _punctuation).getRegex();
-var anyPunctuation = edit(/\\([punct])/, "gu").replace(/punct/g, _punctuation).getRegex();
-var autolink = edit(/^<(scheme:[^\s\x00-\x1f<>]*|email)>/).replace("scheme", /[a-zA-Z][a-zA-Z0-9+.-]{1,31}/).replace("email", /[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+(@)[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+(?![-_])/).getRegex();
-var _inlineComment = edit(_comment).replace("(?:-->|$)", "-->").getRegex();
-var tag = edit("^comment|^</[a-zA-Z][\\w:-]*\\s*>|^<[a-zA-Z][\\w-]*(?:attribute)*?\\s*/?>|^<\\?[\\s\\S]*?\\?>|^<![a-zA-Z]+\\s[\\s\\S]*?>|^<!\\[CDATA\\[[\\s\\S]*?\\]\\]>").replace("comment", _inlineComment).replace("attribute", /\s+[a-zA-Z:_][\w.:-]*(?:\s*=\s*"[^"]*"|\s*=\s*'[^']*'|\s*=\s*[^\s"'=<>`]+)?/).getRegex();
-var _inlineLabel = /(?:\[(?:\\.|[^\[\]\\])*\]|\\.|`[^`]*`|[^\[\]\\`])*?/;
-var link = edit(/^!?\[(label)\]\(\s*(href)(?:\s+(title))?\s*\)/).replace("label", _inlineLabel).replace("href", /<(?:\\.|[^\n<>\\])+>|[^\s\x00-\x1f]*/).replace("title", /"(?:\\"?|[^"\\])*"|'(?:\\'?|[^'\\])*'|\((?:\\\)?|[^)\\])*\)/).getRegex();
-var reflink = edit(/^!?\[(label)\]\[(ref)\]/).replace("label", _inlineLabel).replace("ref", _blockLabel).getRegex();
-var nolink = edit(/^!?\[(ref)\](?:\[\])?/).replace("ref", _blockLabel).getRegex();
-var reflinkSearch = edit("reflink|nolink(?!\\()", "g").replace("reflink", reflink).replace("nolink", nolink).getRegex();
-var inlineNormal = {
-  _backpedal: noopTest,
-  // only used for GFM url
-  anyPunctuation,
-  autolink,
-  blockSkip,
-  br,
-  code: inlineCode,
-  del: noopTest,
-  emStrongLDelim,
-  emStrongRDelimAst,
-  emStrongRDelimUnd,
-  escape,
-  link,
-  nolink,
-  punctuation,
-  reflink,
-  reflinkSearch,
-  tag,
-  text: inlineText,
-  url: noopTest
-};
-var inlinePedantic = {
-  ...inlineNormal,
-  link: edit(/^!?\[(label)\]\((.*?)\)/).replace("label", _inlineLabel).getRegex(),
-  reflink: edit(/^!?\[(label)\]\s*\[([^\]]*)\]/).replace("label", _inlineLabel).getRegex()
-};
-var inlineGfm = {
-  ...inlineNormal,
-  escape: edit(escape).replace("])", "~|])").getRegex(),
-  url: edit(/^((?:ftp|https?):\/\/|www\.)(?:[a-zA-Z0-9\-]+\.?)+[^\s<]*|^email/, "i").replace("email", /[A-Za-z0-9._+-]+(@)[a-zA-Z0-9-_]+(?:\.[a-zA-Z0-9-_]*[a-zA-Z0-9])+(?![-_])/).getRegex(),
-  _backpedal: /(?:[^?!.,:;*_'"~()&]+|\([^)]*\)|&(?![a-zA-Z0-9]+;$)|[?!.,:;*_'"~)]+(?!$))+/,
-  del: /^(~~?)(?=[^\s~])((?:\\.|[^\\])*?(?:\\.|[^\s~\\]))\1(?=[^~]|$)/,
-  text: /^([`~]+|[^`~])(?:(?= {2,}\n)|(?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)|[\s\S]*?(?:(?=[\\<!\[`*~_]|\b_|https?:\/\/|ftp:\/\/|www\.|$)|[^ ](?= {2,}\n)|[^a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-](?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)))/
-};
-var inlineBreaks = {
-  ...inlineGfm,
-  br: edit(br).replace("{2,}", "*").getRegex(),
-  text: edit(inlineGfm.text).replace("\\b_", "\\b_| {2,}\\n").replace(/\{2,\}/g, "*").getRegex()
-};
-var block = {
-  normal: blockNormal,
-  gfm: blockGfm,
-  pedantic: blockPedantic
-};
-var inline = {
-  normal: inlineNormal,
-  gfm: inlineGfm,
-  breaks: inlineBreaks,
-  pedantic: inlinePedantic
-};
-var _Lexer = class __Lexer {
-  constructor(options2) {
+function ve(a2, e, t) {
+  let n = e.exec(a2);
+  if (n) return { type: "text", raw: n[0], text: t ? n[0] : ft(n[0]), escaped: t };
+}
+var _a_instances, e_fn, t_fn, n_fn, s_fn, i_fn, r_fn, _a;
+var _ = (_a = class {
+  constructor(e) {
+    __privateAdd(this, _a_instances);
     __publicField(this, "tokens");
     __publicField(this, "options");
     __publicField(this, "state");
-    __publicField(this, "tokenizer");
     __publicField(this, "inlineQueue");
-    this.tokens = [];
-    this.tokens.links = /* @__PURE__ */ Object.create(null);
-    this.options = options2 || _defaults;
-    this.options.tokenizer = this.options.tokenizer || new _Tokenizer();
-    this.tokenizer = this.options.tokenizer;
-    this.tokenizer.options = this.options;
-    this.tokenizer.lexer = this;
-    this.inlineQueue = [];
-    this.state = {
-      inLink: false,
-      inRawBlock: false,
-      top: true
-    };
-    const rules = {
-      block: block.normal,
-      inline: inline.normal
-    };
-    if (this.options.pedantic) {
-      rules.block = block.pedantic;
-      rules.inline = inline.pedantic;
-    } else if (this.options.gfm) {
-      rules.block = block.gfm;
-      if (this.options.breaks) {
-        rules.inline = inline.breaks;
-      } else {
-        rules.inline = inline.gfm;
-      }
-    }
-    this.tokenizer.rules = rules;
+    __publicField(this, "tokenizer");
+    this.tokens = [], this.tokens.links = /* @__PURE__ */ Object.create(null), this.options = e || E, this.options.tokenizer = this.options.tokenizer || new L(), this.tokenizer = this.options.tokenizer, this.tokenizer.options = this.options, this.tokenizer.lexer = this, this.inlineQueue = [], this.state = { inLink: false, inRawBlock: false, linkEmitted: false, linkParenPossible: true, top: true, inBlockquote: false };
+    let t = { other: O, block: ge.normal, inline: ie.normal };
+    this.options.pedantic ? (t.block = ge.pedantic, t.inline = ie.pedantic) : this.options.gfm && (t.block = ge.gfm, this.options.breaks ? t.inline = ie.breaks : t.inline = ie.gfm), this.tokenizer.rules = t;
   }
-  /**
-   * Expose Rules
-   */
   static get rules() {
-    return {
-      block,
-      inline
+    return { block: ge, inline: ie };
+  }
+  static lex(e, t) {
+    return new _a(t).lex(e);
+  }
+  static lexInline(e, t) {
+    let n = new _a(t);
+    return e.includes("\r") && (e = e.replace(O.carriageReturn, `
+`)), n.inlineTokens(e);
+  }
+  lex(e) {
+    e = e.replace(O.carriageReturn, `
+`), this.blockTokens(e, this.tokens);
+    for (let t = 0; t < this.inlineQueue.length; t++) {
+      let n = this.inlineQueue[t];
+      this.state.inRawBlock = false, this.inlineTokens(n.src, n.tokens);
+    }
+    return this.inlineQueue = [], this.tokens;
+  }
+  blockTokens(e, t = [], n = false) {
+    var _a4, _b, _c;
+    this.tokenizer.lexer = this;
+    let r = this.state.lastToken;
+    this.options.pedantic && (e = e.replace(O.tabCharGlobal, "    ").replace(O.spaceLine, ""));
+    let s = 1 / 0, i, o = this.options.gfm && !this.options.pedantic && this.tokenizer.paragraph === L.prototype.paragraph;
+    for (; e; ) {
+      if (e.length < s) s = e.length;
+      else {
+        __privateMethod(this, _a_instances, r_fn).call(this, e.charCodeAt(0));
+        break;
+      }
+      this.state.lastToken = t.at(-1);
+      let l;
+      if ((_b = (_a4 = this.options.extensions) == null ? void 0 : _a4.block) == null ? void 0 : _b.some((p) => (l = p.call({ lexer: this }, e, t)) ? (e = e.substring(l.raw.length), t.push(l), true) : false)) continue;
+      if (l = this.tokenizer.space(e)) {
+        e = e.substring(l.raw.length);
+        let p = t.at(-1);
+        l.raw.length === 1 && p !== void 0 ? p.raw += `
+` : t.push(l);
+        continue;
+      }
+      if (l = this.tokenizer.code(e)) {
+        e = e.substring(l.raw.length);
+        let p = t.at(-1);
+        (p == null ? void 0 : p.type) === "paragraph" || (p == null ? void 0 : p.type) === "text" ? (p.raw += (p.raw.endsWith(`
+`) ? "" : `
+`) + l.raw, p.text += `
+` + l.text, this.inlineQueue.at(-1).src = p.text) : t.push(l);
+        continue;
+      }
+      if (l = this.tokenizer.fences(e)) {
+        e = e.substring(l.raw.length), t.push(l);
+        continue;
+      }
+      if (l = this.tokenizer.heading(e)) {
+        e = e.substring(l.raw.length), t.push(l);
+        continue;
+      }
+      if (l = this.tokenizer.hr(e)) {
+        e = e.substring(l.raw.length), t.push(l);
+        continue;
+      }
+      if (l = this.tokenizer.blockquote(e)) {
+        e = e.substring(l.raw.length), t.push(l);
+        continue;
+      }
+      if (l = this.tokenizer.list(e)) {
+        e = e.substring(l.raw.length), t.push(l);
+        continue;
+      }
+      if (l = this.tokenizer.html(e)) {
+        e = e.substring(l.raw.length), t.push(l);
+        continue;
+      }
+      if (l = this.tokenizer.def(e)) {
+        e = e.substring(l.raw.length);
+        let p = t.at(-1);
+        (p == null ? void 0 : p.type) === "paragraph" || (p == null ? void 0 : p.type) === "text" ? (p.raw += (p.raw.endsWith(`
+`) ? "" : `
+`) + l.raw, p.text += `
+` + l.raw, this.inlineQueue.at(-1).src = p.text) : (this.tokens.links[l.tag] || (this.tokens.links[l.tag] = { href: l.href, title: l.title }), t.push(l));
+        continue;
+      }
+      if (l = this.tokenizer.table(e)) {
+        e = e.substring(l.raw.length), t.push(l);
+        continue;
+      }
+      if (l = this.tokenizer.lheading(e)) {
+        e = e.substring(l.raw.length), t.push(l);
+        continue;
+      }
+      let c = e;
+      if ((_c = this.options.extensions) == null ? void 0 : _c.startBlock) {
+        let p = 1 / 0, u = e.slice(1), x;
+        this.options.extensions.startBlock.forEach((b) => {
+          x = b.call({ lexer: this }, u), typeof x == "number" && x >= 0 && (p = Math.min(p, x));
+        }), p < 1 / 0 && p >= 0 && (c = e.substring(0, p + 1));
+      }
+      if (this.state.top && (l = this.tokenizer.paragraph(c))) {
+        let p = t.at(-1);
+        (n || p === i && o) && (p == null ? void 0 : p.type) === "paragraph" ? (p.raw += (p.raw.endsWith(`
+`) ? "" : `
+`) + l.raw, p.text += `
+` + l.text, this.inlineQueue.pop(), this.inlineQueue.at(-1).src = p.text, i = p) : (t.push(l), i = l), n = c.length !== e.length, e = e.substring(l.raw.length);
+        continue;
+      }
+      if (l = this.tokenizer.text(e)) {
+        e = e.substring(l.raw.length);
+        let p = t.at(-1);
+        (p == null ? void 0 : p.type) === "text" ? (p.raw += (p.raw.endsWith(`
+`) ? "" : `
+`) + l.raw, p.text += `
+` + l.text, this.inlineQueue.pop(), this.inlineQueue.at(-1).src = p.text) : t.push(l);
+        continue;
+      }
+      if (e) {
+        __privateMethod(this, _a_instances, r_fn).call(this, e.charCodeAt(0));
+        break;
+      }
+    }
+    return this.state.top = true, this.state.lastToken = r, t;
+  }
+  inline(e, t = []) {
+    return this.inlineQueue.push({ src: e, tokens: t }), t;
+  }
+  inlineTokens(e, t = []) {
+    this.tokenizer.lexer = this;
+    let n = this.state.linkParenPossible;
+    this.state.linkParenPossible = e.includes(")");
+    try {
+      return __privateMethod(this, _a_instances, t_fn).call(this, e, t);
+    } finally {
+      this.state.linkParenPossible = n;
+    }
+  }
+}, _a_instances = new WeakSet(), e_fn = function(e) {
+  if (!e.includes("[")) return false;
+  let t = this.tokenizer.rules.inline.link;
+  for (let n of e.matchAll(this.tokenizer.rules.inline.blockSkip)) if (t.test(n[0]) && e.charAt(n.index - 1) !== "!") return true;
+  for (let n of e.matchAll(this.tokenizer.rules.inline.reflinkSearch)) {
+    let r = n[0], s = r.lastIndexOf("[");
+    if (!(r.charAt(0) === "!" || !Object.hasOwn(this.tokens.links, ae(r.slice(s + 1, -1), this.options.pedantic))) && !(s > 1 && __privateMethod(this, _a_instances, e_fn).call(this, r.slice(1, s - 1)))) return true;
+  }
+  return false;
+}, t_fn = function(e, t) {
+  var _a4;
+  let n = e.includes("*") || e.includes("_") || e.includes("~"), r = n || ((_a4 = this.options.hooks) == null ? void 0 : _a4.emStrongMask) || this.tokenizer.emStrong !== L.prototype.emStrong || this.tokenizer.del !== L.prototype.del ? __privateMethod(this, _a_instances, i_fn).call(this, e) : e;
+  if (!n) return __privateMethod(this, _a_instances, n_fn).call(this, e, r, t);
+  kt(this.tokenizer, r);
+  try {
+    return __privateMethod(this, _a_instances, n_fn).call(this, e, r, t);
+  } finally {
+    xt(this.tokenizer);
+  }
+}, n_fn = function(e, t, n) {
+  var _a4, _b, _c;
+  let r = this.tokenizer.url === L.prototype.url && this.tokenizer.inlineText === L.prototype.inlineText && ht(this.tokenizer.rules.inline), s = e.length, i = r && e.includes("@") ? e.matchAll(r.bare) : void 0, o = i == null ? void 0 : i.next().value, l = false, c = "", p = 1 / 0;
+  for (; e; ) {
+    if (e.length < p) p = e.length;
+    else {
+      __privateMethod(this, _a_instances, r_fn).call(this, e.charCodeAt(0));
+      break;
+    }
+    l || (c = ""), l = false;
+    let u;
+    if ((_b = (_a4 = this.options.extensions) == null ? void 0 : _a4.inline) == null ? void 0 : _b.some((h) => (u = h.call({ lexer: this }, e, n)) ? (e = e.substring(u.raw.length), n.push(u), true) : false)) continue;
+    if (u = this.tokenizer.escape(e)) {
+      e = e.substring(u.raw.length), n.push(u);
+      continue;
+    }
+    if (u = this.tokenizer.tag(e)) {
+      e = e.substring(u.raw.length), n.push(u);
+      continue;
+    }
+    if (u = this.tokenizer.link(e)) {
+      e = e.substring(u.raw.length), n.push(u);
+      continue;
+    }
+    if (u = this.tokenizer.reflink(e, this.tokens.links)) {
+      e = e.substring(u.raw.length);
+      let h = n.at(-1);
+      u.type === "text" && (h == null ? void 0 : h.type) === "text" ? (h.raw += u.raw, h.text += u.text) : n.push(u);
+      continue;
+    }
+    let x = e[0];
+    if (x === "*" || x === "_") {
+      let h = t.length - e.length;
+      if (Re(this.tokenizer, t, x) <= h) {
+        let d = 1;
+        for (; d < e.length && e.charCodeAt(d) === x.charCodeAt(0); ) d++;
+        let m = e.substring(0, d), w = n.at(-1);
+        (w == null ? void 0 : w.type) === "text" && !!w.escaped === this.state.inRawBlock ? (w.raw += m, w.text += m) : n.push({ type: "text", raw: m, text: m, escaped: this.state.inRawBlock }), e = e.substring(d), c = x, l = true;
+        continue;
+      }
+    } else if (x === "~") {
+      let h = t.length - e.length;
+      if (Oe(this.tokenizer, t) <= h) {
+        let d = 1;
+        for (; d < e.length && e.charCodeAt(d) === 126; ) d++;
+        let m = e.substring(0, d), w = n.at(-1);
+        (w == null ? void 0 : w.type) === "text" && !!w.escaped === this.state.inRawBlock ? (w.raw += m, w.text += m) : n.push({ type: "text", raw: m, text: m, escaped: this.state.inRawBlock }), e = e.substring(d), c = x, l = true;
+        continue;
+      }
+    }
+    if (u = this.tokenizer.emStrong(e, t, c)) {
+      e = e.substring(u.raw.length), n.push(u);
+      continue;
+    }
+    if (u = this.tokenizer.codespan(e)) {
+      e = e.substring(u.raw.length), n.push(u);
+      continue;
+    }
+    if (u = this.tokenizer.br(e)) {
+      e = e.substring(u.raw.length), n.push(u);
+      continue;
+    }
+    if (u = this.tokenizer.del(e, t, c)) {
+      e = e.substring(u.raw.length), n.push(u);
+      continue;
+    }
+    if (u = this.tokenizer.autolink(e)) {
+      e = e.substring(u.raw.length), n.push(u);
+      continue;
+    }
+    let b = 1 / 0, f = 1 / 0;
+    if (i && !this.state.inLink) {
+      let h = s - e.length;
+      for (; o && o.index + o[0].length <= h; ) o = i.next().value;
+      o && (b = o.index + o[1].length - h, f = o.index + o[0].length - h);
+    }
+    if (!this.state.inLink && (!r || b <= 0 || r.urlStart.test(e)) && (u = this.tokenizer.url(e))) {
+      e = e.substring(u.raw.length), n.push(u);
+      continue;
+    }
+    let k = e;
+    if ((_c = this.options.extensions) == null ? void 0 : _c.startInline) {
+      let h = 1 / 0, R = e.slice(1), d;
+      this.options.extensions.startInline.forEach((m) => {
+        d = m.call({ lexer: this }, R), typeof d == "number" && d >= 0 && (h = Math.min(h, d));
+      }), h < 1 / 0 && h >= 0 && (k = e.substring(0, h + 1));
+    }
+    if (b > 0 && f < k.length && (k = k.slice(0, b)), u = r ? ve(k, r.text, this.state.inRawBlock) : this.tokenizer.inlineText(k), u) {
+      if (e = e.substring(u.raw.length), u.raw.slice(-1) !== "_") {
+        let R = u.raw, d = R.charCodeAt(R.length - 1);
+        c = d >= 56320 && d <= 57343 && R.length >= 2 && R.charCodeAt(R.length - 2) >= 55296 && R.charCodeAt(R.length - 2) <= 56319 ? R.slice(-2) : R.slice(-1);
+      }
+      l = true;
+      let h = n.at(-1);
+      (h == null ? void 0 : h.type) === "text" ? (h.raw += u.raw, h.text += u.text) : n.push(u);
+      continue;
+    }
+    if (e) {
+      __privateMethod(this, _a_instances, r_fn).call(this, e.charCodeAt(0));
+      break;
+    }
+  }
+  return n;
+}, s_fn = function(e, t) {
+  let { blockSkip: n, tag: r, autolink: s } = this.tokenizer.rules.inline, i = "", o = 0, l, c = t.lastIndexOf(">"), p;
+  for (n.lastIndex = 0; l = n.exec(e); ) {
+    let u = l.index + (l[2] ? l[2].length : 0), x = l.index + l[0].length;
+    if (e.charAt(u) === "<") {
+      if (l[0] === "<" && (p != null ? p : p = [t.lastIndexOf("-->"), t.lastIndexOf("?>"), t.lastIndexOf("]]>")]), u > c || p && l[0] === "<" && (t.startsWith("<!--", u) && p[0] < u || t.startsWith("<?", u) && p[1] < u || t.startsWith("<![CDATA[", u) && p[2] < u)) {
+        n.lastIndex = u + 1;
+        continue;
+      }
+      let b = t.slice(u), f = r.exec(b) || s.exec(b);
+      if (!f) {
+        n.lastIndex = u + 1;
+        continue;
+      }
+      x = u + f[0].length, n.lastIndex = x;
+    }
+    i += e.slice(o, u) + "[" + "a".repeat(x - u - 2) + "]", o = x;
+  }
+  return i + e.slice(o);
+}, i_fn = function(e) {
+  var _a4, _b, _c;
+  let t = e;
+  if (this.tokens.links && e.includes("[")) {
+    let n = this.tokenizer.rules.inline.reflinkSearch, r = (s) => {
+      let i = s.lastIndexOf("[");
+      if (!Object.hasOwn(this.tokens.links, ae(s.slice(i + 1, -1), this.options.pedantic))) return s;
+      if (i > 1 && s.charAt(0) !== "!") {
+        let o = s.slice(1, i - 1);
+        if (__privateMethod(this, _a_instances, e_fn).call(this, o)) return "[" + o.replace(n, r) + "][" + "a".repeat(s.length - i - 2) + "]";
+      }
+      return "[" + "a".repeat(s.length - 2) + "]";
     };
+    t = t.replace(n, r);
   }
-  /**
-   * Static Lex Method
-   */
-  static lex(src, options2) {
-    const lexer2 = new __Lexer(options2);
-    return lexer2.lex(src);
+  return t = t.replace(this.tokenizer.rules.inline.anyPunctuationOutsideCode, (n, r, s) => s ? "+".repeat(n.length) : r ? r + n.slice(r.length, -r.length).replaceAll("`", "+") + r : n), t = __privateMethod(this, _a_instances, s_fn).call(this, t, e), t = (_c = (_b = (_a4 = this.options.hooks) == null ? void 0 : _a4.emStrongMask) == null ? void 0 : _b.call({ lexer: this }, t)) != null ? _c : t, t;
+}, r_fn = function(e) {
+  let t = "Infinite loop on byte: " + e;
+  if (this.options.silent) console.error(t);
+  else throw new Error(t);
+}, _a);
+function We(a2, e = false) {
+  let t;
+  for (let n = 0; n < a2.length; n++) {
+    let r = a2[n], s = r;
+    if (r.type === "codespan" || r.type === "escape" || e && r.type === "text") {
+      let i = S(r.text, true);
+      i !== r.text && (s = { ...r, text: i });
+    } else if (r.type === "link" && r.autolink) {
+      let i = S(r.text, true), o = r.tokens, l = o && (o.length === 1 && o[0].type === "text" && o[0].text === r.text ? i !== r.text ? [{ ...o[0], text: i }] : o : We(o, true));
+      (i !== r.text || l !== o) && (s = l !== o ? { ...r, text: i, tokens: l } : { ...r, text: i });
+    } else if ("tokens" in r && r.tokens) {
+      let i = We(r.tokens, e);
+      i !== r.tokens && (s = { ...r, tokens: i });
+    }
+    s !== r ? (t || (t = a2.slice(0, n)), t.push(s)) : t && t.push(r);
   }
-  /**
-   * Static Lex Inline Method
-   */
-  static lexInline(src, options2) {
-    const lexer2 = new __Lexer(options2);
-    return lexer2.inlineTokens(src);
-  }
-  /**
-   * Preprocessing
-   */
-  lex(src) {
-    src = src.replace(/\r\n|\r/g, "\n");
-    this.blockTokens(src, this.tokens);
-    for (let i = 0; i < this.inlineQueue.length; i++) {
-      const next = this.inlineQueue[i];
-      this.inlineTokens(next.src, next.tokens);
-    }
-    this.inlineQueue = [];
-    return this.tokens;
-  }
-  blockTokens(src, tokens = [], lastParagraphClipped = false) {
-    if (this.options.pedantic) {
-      src = src.replace(/\t/g, "    ").replace(/^ +$/gm, "");
-    }
-    let token;
-    let lastToken;
-    let cutSrc;
-    while (src) {
-      if (this.options.extensions && this.options.extensions.block && this.options.extensions.block.some((extTokenizer) => {
-        if (token = extTokenizer.call({ lexer: this }, src, tokens)) {
-          src = src.substring(token.raw.length);
-          tokens.push(token);
-          return true;
-        }
-        return false;
-      })) {
-        continue;
-      }
-      if (token = this.tokenizer.space(src)) {
-        src = src.substring(token.raw.length);
-        if (token.raw.length === 1 && tokens.length > 0) {
-          tokens[tokens.length - 1].raw += "\n";
-        } else {
-          tokens.push(token);
-        }
-        continue;
-      }
-      if (token = this.tokenizer.code(src)) {
-        src = src.substring(token.raw.length);
-        lastToken = tokens[tokens.length - 1];
-        if (lastToken && (lastToken.type === "paragraph" || lastToken.type === "text")) {
-          lastToken.raw += "\n" + token.raw;
-          lastToken.text += "\n" + token.text;
-          this.inlineQueue[this.inlineQueue.length - 1].src = lastToken.text;
-        } else {
-          tokens.push(token);
-        }
-        continue;
-      }
-      if (token = this.tokenizer.fences(src)) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
-      }
-      if (token = this.tokenizer.heading(src)) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
-      }
-      if (token = this.tokenizer.hr(src)) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
-      }
-      if (token = this.tokenizer.blockquote(src)) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
-      }
-      if (token = this.tokenizer.list(src)) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
-      }
-      if (token = this.tokenizer.html(src)) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
-      }
-      if (token = this.tokenizer.def(src)) {
-        src = src.substring(token.raw.length);
-        lastToken = tokens[tokens.length - 1];
-        if (lastToken && (lastToken.type === "paragraph" || lastToken.type === "text")) {
-          lastToken.raw += "\n" + token.raw;
-          lastToken.text += "\n" + token.raw;
-          this.inlineQueue[this.inlineQueue.length - 1].src = lastToken.text;
-        } else if (!this.tokens.links[token.tag]) {
-          this.tokens.links[token.tag] = {
-            href: token.href,
-            title: token.title
-          };
-        }
-        continue;
-      }
-      if (token = this.tokenizer.table(src)) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
-      }
-      if (token = this.tokenizer.lheading(src)) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
-      }
-      cutSrc = src;
-      if (this.options.extensions && this.options.extensions.startBlock) {
-        let startIndex = Infinity;
-        const tempSrc = src.slice(1);
-        let tempStart;
-        this.options.extensions.startBlock.forEach((getStartIndex) => {
-          tempStart = getStartIndex.call({ lexer: this }, tempSrc);
-          if (typeof tempStart === "number" && tempStart >= 0) {
-            startIndex = Math.min(startIndex, tempStart);
-          }
-        });
-        if (startIndex < Infinity && startIndex >= 0) {
-          cutSrc = src.substring(0, startIndex + 1);
-        }
-      }
-      if (this.state.top && (token = this.tokenizer.paragraph(cutSrc))) {
-        lastToken = tokens[tokens.length - 1];
-        if (lastParagraphClipped && (lastToken == null ? void 0 : lastToken.type) === "paragraph") {
-          lastToken.raw += "\n" + token.raw;
-          lastToken.text += "\n" + token.text;
-          this.inlineQueue.pop();
-          this.inlineQueue[this.inlineQueue.length - 1].src = lastToken.text;
-        } else {
-          tokens.push(token);
-        }
-        lastParagraphClipped = cutSrc.length !== src.length;
-        src = src.substring(token.raw.length);
-        continue;
-      }
-      if (token = this.tokenizer.text(src)) {
-        src = src.substring(token.raw.length);
-        lastToken = tokens[tokens.length - 1];
-        if (lastToken && lastToken.type === "text") {
-          lastToken.raw += "\n" + token.raw;
-          lastToken.text += "\n" + token.text;
-          this.inlineQueue.pop();
-          this.inlineQueue[this.inlineQueue.length - 1].src = lastToken.text;
-        } else {
-          tokens.push(token);
-        }
-        continue;
-      }
-      if (src) {
-        const errMsg = "Infinite loop on byte: " + src.charCodeAt(0);
-        if (this.options.silent) {
-          console.error(errMsg);
-          break;
-        } else {
-          throw new Error(errMsg);
-        }
-      }
-    }
-    this.state.top = true;
-    return tokens;
-  }
-  inline(src, tokens = []) {
-    this.inlineQueue.push({ src, tokens });
-    return tokens;
-  }
-  /**
-   * Lexing/Compiling
-   */
-  inlineTokens(src, tokens = []) {
-    let token, lastToken, cutSrc;
-    let maskedSrc = src;
-    let match;
-    let keepPrevChar, prevChar;
-    if (this.tokens.links) {
-      const links = Object.keys(this.tokens.links);
-      if (links.length > 0) {
-        while ((match = this.tokenizer.rules.inline.reflinkSearch.exec(maskedSrc)) != null) {
-          if (links.includes(match[0].slice(match[0].lastIndexOf("[") + 1, -1))) {
-            maskedSrc = maskedSrc.slice(0, match.index) + "[" + "a".repeat(match[0].length - 2) + "]" + maskedSrc.slice(this.tokenizer.rules.inline.reflinkSearch.lastIndex);
-          }
-        }
-      }
-    }
-    while ((match = this.tokenizer.rules.inline.blockSkip.exec(maskedSrc)) != null) {
-      maskedSrc = maskedSrc.slice(0, match.index) + "[" + "a".repeat(match[0].length - 2) + "]" + maskedSrc.slice(this.tokenizer.rules.inline.blockSkip.lastIndex);
-    }
-    while ((match = this.tokenizer.rules.inline.anyPunctuation.exec(maskedSrc)) != null) {
-      maskedSrc = maskedSrc.slice(0, match.index) + "++" + maskedSrc.slice(this.tokenizer.rules.inline.anyPunctuation.lastIndex);
-    }
-    while (src) {
-      if (!keepPrevChar) {
-        prevChar = "";
-      }
-      keepPrevChar = false;
-      if (this.options.extensions && this.options.extensions.inline && this.options.extensions.inline.some((extTokenizer) => {
-        if (token = extTokenizer.call({ lexer: this }, src, tokens)) {
-          src = src.substring(token.raw.length);
-          tokens.push(token);
-          return true;
-        }
-        return false;
-      })) {
-        continue;
-      }
-      if (token = this.tokenizer.escape(src)) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
-      }
-      if (token = this.tokenizer.tag(src)) {
-        src = src.substring(token.raw.length);
-        lastToken = tokens[tokens.length - 1];
-        if (lastToken && token.type === "text" && lastToken.type === "text") {
-          lastToken.raw += token.raw;
-          lastToken.text += token.text;
-        } else {
-          tokens.push(token);
-        }
-        continue;
-      }
-      if (token = this.tokenizer.link(src)) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
-      }
-      if (token = this.tokenizer.reflink(src, this.tokens.links)) {
-        src = src.substring(token.raw.length);
-        lastToken = tokens[tokens.length - 1];
-        if (lastToken && token.type === "text" && lastToken.type === "text") {
-          lastToken.raw += token.raw;
-          lastToken.text += token.text;
-        } else {
-          tokens.push(token);
-        }
-        continue;
-      }
-      if (token = this.tokenizer.emStrong(src, maskedSrc, prevChar)) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
-      }
-      if (token = this.tokenizer.codespan(src)) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
-      }
-      if (token = this.tokenizer.br(src)) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
-      }
-      if (token = this.tokenizer.del(src)) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
-      }
-      if (token = this.tokenizer.autolink(src)) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
-      }
-      if (!this.state.inLink && (token = this.tokenizer.url(src))) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
-      }
-      cutSrc = src;
-      if (this.options.extensions && this.options.extensions.startInline) {
-        let startIndex = Infinity;
-        const tempSrc = src.slice(1);
-        let tempStart;
-        this.options.extensions.startInline.forEach((getStartIndex) => {
-          tempStart = getStartIndex.call({ lexer: this }, tempSrc);
-          if (typeof tempStart === "number" && tempStart >= 0) {
-            startIndex = Math.min(startIndex, tempStart);
-          }
-        });
-        if (startIndex < Infinity && startIndex >= 0) {
-          cutSrc = src.substring(0, startIndex + 1);
-        }
-      }
-      if (token = this.tokenizer.inlineText(cutSrc)) {
-        src = src.substring(token.raw.length);
-        if (token.raw.slice(-1) !== "_") {
-          prevChar = token.raw.slice(-1);
-        }
-        keepPrevChar = true;
-        lastToken = tokens[tokens.length - 1];
-        if (lastToken && lastToken.type === "text") {
-          lastToken.raw += token.raw;
-          lastToken.text += token.text;
-        } else {
-          tokens.push(token);
-        }
-        continue;
-      }
-      if (src) {
-        const errMsg = "Infinite loop on byte: " + src.charCodeAt(0);
-        if (this.options.silent) {
-          console.error(errMsg);
-          break;
-        } else {
-          throw new Error(errMsg);
-        }
-      }
-    }
-    return tokens;
-  }
-};
-var _Renderer = class {
-  // set by the parser
-  constructor(options2) {
+  return t || a2;
+}
+var j = class {
+  constructor(e) {
     __publicField(this, "options");
     __publicField(this, "parser");
-    this.options = options2 || _defaults;
+    this.options = e || E;
   }
-  space(token) {
+  space(e) {
     return "";
   }
-  code({ text, lang, escaped }) {
-    var _a;
-    const langString = (_a = (lang || "").match(/^\S*/)) == null ? void 0 : _a[0];
-    const code = text.replace(/\n$/, "") + "\n";
-    if (!langString) {
-      return "<pre><code>" + (escaped ? code : escape$1(code, true)) + "</code></pre>\n";
-    }
-    return '<pre><code class="language-' + escape$1(langString) + '">' + (escaped ? code : escape$1(code, true)) + "</code></pre>\n";
+  code({ text: e, lang: t, escaped: n }) {
+    var _a4;
+    let r = (_a4 = (t || "").trim().match(O.notSpaceStart)) == null ? void 0 : _a4[0], s = e ? e.replace(O.endingNewline, "") + `
+` : "";
+    return r ? '<pre><code class="language-' + S(r) + '">' + (n ? s : S(s, true)) + `</code></pre>
+` : "<pre><code>" + (n ? s : S(s, true)) + `</code></pre>
+`;
   }
-  blockquote({ tokens }) {
-    const body = this.parser.parse(tokens);
+  blockquote({ tokens: e }) {
     return `<blockquote>
-${body}</blockquote>
+${this.parser.parse(e)}</blockquote>
 `;
   }
-  html({ text }) {
-    return text;
+  html({ text: e }) {
+    return e;
   }
-  heading({ tokens, depth }) {
-    return `<h${depth}>${this.parser.parseInline(tokens)}</h${depth}>
+  def(e) {
+    return "";
+  }
+  heading({ tokens: e, depth: t }) {
+    return `<h${t}>${this.parser.parseInline(e)}</h${t}>
 `;
   }
-  hr(token) {
-    return "<hr>\n";
-  }
-  list(token) {
-    const ordered = token.ordered;
-    const start = token.start;
-    let body = "";
-    for (let j = 0; j < token.items.length; j++) {
-      const item = token.items[j];
-      body += this.listitem(item);
-    }
-    const type = ordered ? "ol" : "ul";
-    const startAttr = ordered && start !== 1 ? ' start="' + start + '"' : "";
-    return "<" + type + startAttr + ">\n" + body + "</" + type + ">\n";
-  }
-  listitem(item) {
-    let itemBody = "";
-    if (item.task) {
-      const checkbox = this.checkbox({ checked: !!item.checked });
-      if (item.loose) {
-        if (item.tokens.length > 0 && item.tokens[0].type === "paragraph") {
-          item.tokens[0].text = checkbox + " " + item.tokens[0].text;
-          if (item.tokens[0].tokens && item.tokens[0].tokens.length > 0 && item.tokens[0].tokens[0].type === "text") {
-            item.tokens[0].tokens[0].text = checkbox + " " + item.tokens[0].tokens[0].text;
-          }
-        } else {
-          item.tokens.unshift({
-            type: "text",
-            raw: checkbox + " ",
-            text: checkbox + " "
-          });
-        }
-      } else {
-        itemBody += checkbox + " ";
-      }
-    }
-    itemBody += this.parser.parse(item.tokens, !!item.loose);
-    return `<li>${itemBody}</li>
+  hr(e) {
+    return `<hr>
 `;
   }
-  checkbox({ checked }) {
-    return "<input " + (checked ? 'checked="" ' : "") + 'disabled="" type="checkbox">';
-  }
-  paragraph({ tokens }) {
-    return `<p>${this.parser.parseInline(tokens)}</p>
+  list(e) {
+    let t = e.ordered, n = e.start, r = "";
+    for (let o = 0; o < e.items.length; o++) {
+      let l = e.items[o];
+      r += this.listitem(l);
+    }
+    let s = t ? "ol" : "ul", i = t && n !== 1 ? ' start="' + n + '"' : "";
+    return "<" + s + i + `>
+` + r + "</" + s + `>
 `;
   }
-  table(token) {
-    let header = "";
-    let cell = "";
-    for (let j = 0; j < token.header.length; j++) {
-      cell += this.tablecell(token.header[j]);
-    }
-    header += this.tablerow({ text: cell });
-    let body = "";
-    for (let j = 0; j < token.rows.length; j++) {
-      const row = token.rows[j];
-      cell = "";
-      for (let k = 0; k < row.length; k++) {
-        cell += this.tablecell(row[k]);
-      }
-      body += this.tablerow({ text: cell });
-    }
-    if (body)
-      body = `<tbody>${body}</tbody>`;
-    return "<table>\n<thead>\n" + header + "</thead>\n" + body + "</table>\n";
+  listitem(e) {
+    return `<li>${this.parser.parse(e.tokens)}</li>
+`;
   }
-  tablerow({ text }) {
+  checkbox({ checked: e }) {
+    return "<input " + (e ? 'checked="" ' : "") + 'disabled="" type="checkbox"> ';
+  }
+  paragraph({ tokens: e }) {
+    return `<p>${this.parser.parseInline(e)}</p>
+`;
+  }
+  table(e) {
+    let t = "", n = "";
+    for (let s = 0; s < e.header.length; s++) n += this.tablecell(e.header[s]);
+    t += this.tablerow({ text: n });
+    let r = "";
+    for (let s = 0; s < e.rows.length; s++) {
+      let i = e.rows[s];
+      n = "";
+      for (let o = 0; o < i.length; o++) n += this.tablecell(i[o]);
+      r += this.tablerow({ text: n });
+    }
+    return r && (r = `<tbody>${r}</tbody>`), `<table>
+<thead>
+` + t + `</thead>
+` + r + `</table>
+`;
+  }
+  tablerow({ text: e }) {
     return `<tr>
-${text}</tr>
+${e}</tr>
 `;
   }
-  tablecell(token) {
-    const content = this.parser.parseInline(token.tokens);
-    const type = token.header ? "th" : "td";
-    const tag2 = token.align ? `<${type} align="${token.align}">` : `<${type}>`;
-    return tag2 + content + `</${type}>
+  tablecell(e) {
+    let t = this.parser.parseInline(e.tokens), n = e.header ? "th" : "td";
+    return (e.align ? `<${n} align="${e.align}">` : `<${n}>`) + t + `</${n}>
 `;
   }
-  /**
-   * span level renderer
-   */
-  strong({ tokens }) {
-    return `<strong>${this.parser.parseInline(tokens)}</strong>`;
+  strong({ tokens: e }) {
+    return `<strong>${this.parser.parseInline(e)}</strong>`;
   }
-  em({ tokens }) {
-    return `<em>${this.parser.parseInline(tokens)}</em>`;
+  em({ tokens: e }) {
+    return `<em>${this.parser.parseInline(e)}</em>`;
   }
-  codespan({ text }) {
-    return `<code>${text}</code>`;
+  codespan({ text: e }) {
+    return `<code>${S(e, true)}</code>`;
   }
-  br(token) {
+  br(e) {
     return "<br>";
   }
-  del({ tokens }) {
-    return `<del>${this.parser.parseInline(tokens)}</del>`;
+  del({ tokens: e }) {
+    return `<del>${this.parser.parseInline(e)}</del>`;
   }
-  link({ href, title, tokens }) {
-    const text = this.parser.parseInline(tokens);
-    const cleanHref = cleanUrl(href);
-    if (cleanHref === null) {
-      return text;
-    }
-    href = cleanHref;
-    let out = '<a href="' + href + '"';
-    if (title) {
-      out += ' title="' + title + '"';
-    }
-    out += ">" + text + "</a>";
-    return out;
+  link({ href: e, title: t, text: n, tokens: r, autolink: s }) {
+    let i = s ? S(n, true) : this.parser.parseInline(r), o = He(e);
+    if (o === null) return i;
+    e = S(o, s);
+    let l = '<a href="' + e + '"';
+    return t && (l += ' title="' + S(t) + '"'), l += ">" + i + "</a>", l;
   }
-  image({ href, title, text }) {
-    const cleanHref = cleanUrl(href);
-    if (cleanHref === null) {
-      return text;
-    }
-    href = cleanHref;
-    let out = `<img src="${href}" alt="${text}"`;
-    if (title) {
-      out += ` title="${title}"`;
-    }
-    out += ">";
-    return out;
+  image({ href: e, title: t, text: n, tokens: r }) {
+    r && (n = this.parser.parseInline(We(r), this.parser.textRenderer));
+    let s = He(e);
+    if (s === null) return S(n);
+    e = s;
+    let i = `<img src="${S(e)}" alt="${S(n)}"`;
+    return t && (i += ` title="${S(t)}"`), i += ">", i;
   }
-  text(token) {
-    return "tokens" in token && token.tokens ? this.parser.parseInline(token.tokens) : token.text;
+  text(e) {
+    return "tokens" in e && e.tokens ? this.parser.parseInline(e.tokens) : "escaped" in e && e.escaped ? e.text : S(e.text);
   }
 };
-var _TextRenderer = class {
-  // no need for block level renderers
-  strong({ text }) {
-    return text;
+var F = class {
+  constructor() {
+    __publicField(this, "parser");
   }
-  em({ text }) {
-    return text;
+  strong({ text: e, tokens: t }) {
+    return t ? this.parser.parseInline(t, this) : e;
   }
-  codespan({ text }) {
-    return text;
+  em({ text: e, tokens: t }) {
+    return t ? this.parser.parseInline(t, this) : e;
   }
-  del({ text }) {
-    return text;
+  codespan({ text: e }) {
+    return e;
   }
-  html({ text }) {
-    return text;
+  del({ text: e, tokens: t }) {
+    return t ? this.parser.parseInline(t, this) : e;
   }
-  text({ text }) {
-    return text;
+  html({ text: e }) {
+    return e;
   }
-  link({ text }) {
-    return "" + text;
+  text({ text: e }) {
+    return e;
   }
-  image({ text }) {
-    return "" + text;
+  link({ text: e, tokens: t }) {
+    return t ? this.parser.parseInline(t, this) : e;
+  }
+  image({ text: e, tokens: t }) {
+    return t ? this.parser.parseInline(t, this) : e;
   }
   br() {
-    return "";
+    return `
+`;
+  }
+  checkbox({ raw: e }) {
+    return e;
   }
 };
-var _Parser = class __Parser {
-  constructor(options2) {
+var I = class a {
+  constructor(e) {
     __publicField(this, "options");
     __publicField(this, "renderer");
     __publicField(this, "textRenderer");
-    this.options = options2 || _defaults;
-    this.options.renderer = this.options.renderer || new _Renderer();
-    this.renderer = this.options.renderer;
-    this.renderer.options = this.options;
+    this.options = e || E, this.options.renderer = this.options.renderer || new j(), this.renderer = this.options.renderer, this.renderer.options = this.options, this.renderer.parser = this, this.textRenderer = new F(), this.textRenderer.parser = this;
+  }
+  static parse(e, t) {
+    return new a(t).parse(e);
+  }
+  static parseInline(e, t) {
+    return new a(t).parseInline(e);
+  }
+  parse(e) {
+    var _a4;
     this.renderer.parser = this;
-    this.textRenderer = new _TextRenderer();
-  }
-  /**
-   * Static Parse Method
-   */
-  static parse(tokens, options2) {
-    const parser2 = new __Parser(options2);
-    return parser2.parse(tokens);
-  }
-  /**
-   * Static Parse Inline Method
-   */
-  static parseInline(tokens, options2) {
-    const parser2 = new __Parser(options2);
-    return parser2.parseInline(tokens);
-  }
-  /**
-   * Parse Loop
-   */
-  parse(tokens, top = true) {
-    let out = "";
-    for (let i = 0; i < tokens.length; i++) {
-      const anyToken = tokens[i];
-      if (this.options.extensions && this.options.extensions.renderers && this.options.extensions.renderers[anyToken.type]) {
-        const genericToken = anyToken;
-        const ret = this.options.extensions.renderers[genericToken.type].call({ parser: this }, genericToken);
-        if (ret !== false || !["space", "hr", "heading", "code", "table", "blockquote", "list", "html", "paragraph", "text"].includes(genericToken.type)) {
-          out += ret || "";
+    let t = "";
+    for (let n = 0; n < e.length; n++) {
+      let r = e[n], s = (_a4 = this.options.extensions) == null ? void 0 : _a4.renderers;
+      if (s && Object.hasOwn(s, r.type) && s[r.type]) {
+        let o = r, l = s[o.type].call({ parser: this }, o);
+        if (l !== false || !["space", "hr", "heading", "code", "table", "blockquote", "list", "checkbox", "html", "def", "paragraph", "text"].includes(o.type)) {
+          t += l === false ? "" : l != null ? l : "";
           continue;
         }
       }
-      const token = anyToken;
-      switch (token.type) {
+      let i = r;
+      switch (i.type) {
         case "space": {
-          out += this.renderer.space(token);
-          continue;
+          t += this.renderer.space(i);
+          break;
         }
         case "hr": {
-          out += this.renderer.hr(token);
-          continue;
+          t += this.renderer.hr(i);
+          break;
         }
         case "heading": {
-          out += this.renderer.heading(token);
-          continue;
+          t += this.renderer.heading(i);
+          break;
         }
         case "code": {
-          out += this.renderer.code(token);
-          continue;
+          t += this.renderer.code(i);
+          break;
         }
         case "table": {
-          out += this.renderer.table(token);
-          continue;
+          t += this.renderer.table(i);
+          break;
         }
         case "blockquote": {
-          out += this.renderer.blockquote(token);
-          continue;
+          t += this.renderer.blockquote(i);
+          break;
         }
         case "list": {
-          out += this.renderer.list(token);
-          continue;
+          t += this.renderer.list(i);
+          break;
         }
-        case "html": {
-          out += this.renderer.html(token);
-          continue;
-        }
-        case "paragraph": {
-          out += this.renderer.paragraph(token);
-          continue;
-        }
-        case "text": {
-          let textToken = token;
-          let body = this.renderer.text(textToken);
-          while (i + 1 < tokens.length && tokens[i + 1].type === "text") {
-            textToken = tokens[++i];
-            body += "\n" + this.renderer.text(textToken);
-          }
-          if (top) {
-            out += this.renderer.paragraph({
-              type: "paragraph",
-              raw: body,
-              text: body,
-              tokens: [{ type: "text", raw: body, text: body }]
-            });
-          } else {
-            out += body;
-          }
-          continue;
-        }
-        default: {
-          const errMsg = 'Token with "' + token.type + '" type was not found.';
-          if (this.options.silent) {
-            console.error(errMsg);
-            return "";
-          } else {
-            throw new Error(errMsg);
-          }
-        }
-      }
-    }
-    return out;
-  }
-  /**
-   * Parse Inline Tokens
-   */
-  parseInline(tokens, renderer) {
-    renderer = renderer || this.renderer;
-    let out = "";
-    for (let i = 0; i < tokens.length; i++) {
-      const anyToken = tokens[i];
-      if (this.options.extensions && this.options.extensions.renderers && this.options.extensions.renderers[anyToken.type]) {
-        const ret = this.options.extensions.renderers[anyToken.type].call({ parser: this }, anyToken);
-        if (ret !== false || !["escape", "html", "link", "image", "strong", "em", "codespan", "br", "del", "text"].includes(anyToken.type)) {
-          out += ret || "";
-          continue;
-        }
-      }
-      const token = anyToken;
-      switch (token.type) {
-        case "escape": {
-          out += renderer.text(token);
+        case "checkbox": {
+          t += this.renderer.checkbox(i);
           break;
         }
         case "html": {
-          out += renderer.html(token);
+          t += this.renderer.html(i);
+          break;
+        }
+        case "def": {
+          t += this.renderer.def(i);
+          break;
+        }
+        case "paragraph": {
+          t += this.renderer.paragraph(i);
+          break;
+        }
+        case "text": {
+          t += this.renderer.text(i);
+          break;
+        }
+        default: {
+          let o = 'Token with "' + i.type + '" type was not found.';
+          if (this.options.silent) return console.error(o), "";
+          throw new Error(o);
+        }
+      }
+    }
+    return t;
+  }
+  parseInline(e, t = this.renderer) {
+    var _a4;
+    t.parser = this;
+    let n = "";
+    for (let r = 0; r < e.length; r++) {
+      let s = e[r], i = (_a4 = this.options.extensions) == null ? void 0 : _a4.renderers;
+      if (i && Object.hasOwn(i, s.type) && i[s.type]) {
+        let l = i[s.type].call({ parser: this }, s);
+        if (l !== false || !["escape", "html", "link", "image", "checkbox", "strong", "em", "codespan", "br", "del", "text"].includes(s.type)) {
+          n += l === false ? "" : l != null ? l : "";
+          continue;
+        }
+      }
+      let o = s;
+      switch (o.type) {
+        case "escape": {
+          n += t.text(o);
+          break;
+        }
+        case "html": {
+          n += t.html(o);
           break;
         }
         case "link": {
-          out += renderer.link(token);
+          n += t.link(o);
           break;
         }
         case "image": {
-          out += renderer.image(token);
+          n += t.image(o);
+          break;
+        }
+        case "checkbox": {
+          n += t.checkbox(o);
           break;
         }
         case "strong": {
-          out += renderer.strong(token);
+          n += t.strong(o);
           break;
         }
         case "em": {
-          out += renderer.em(token);
+          n += t.em(o);
           break;
         }
         case "codespan": {
-          out += renderer.codespan(token);
+          n += t.codespan(o);
           break;
         }
         case "br": {
-          out += renderer.br(token);
+          n += t.br(o);
           break;
         }
         case "del": {
-          out += renderer.del(token);
+          n += t.del(o);
           break;
         }
         case "text": {
-          out += renderer.text(token);
+          n += t.text(o);
           break;
         }
         default: {
-          const errMsg = 'Token with "' + token.type + '" type was not found.';
-          if (this.options.silent) {
-            console.error(errMsg);
-            return "";
-          } else {
-            throw new Error(errMsg);
-          }
+          let l = 'Token with "' + o.type + '" type was not found.';
+          if (this.options.silent) return console.error(l), "";
+          throw new Error(l);
         }
       }
     }
-    return out;
+    return n;
   }
 };
-var _Hooks = class {
-  constructor(options2) {
+var _a2;
+var B = (_a2 = class {
+  constructor(e) {
     __publicField(this, "options");
     __publicField(this, "block");
-    this.options = options2 || _defaults;
+    this.options = e || E;
   }
-  /**
-   * Process markdown before marked
-   */
-  preprocess(markdown) {
-    return markdown;
+  preprocess(e) {
+    return e;
   }
-  /**
-   * Process HTML after marked is finished
-   */
-  postprocess(html2) {
-    return html2;
+  postprocess(e) {
+    return e;
   }
-  /**
-   * Process all tokens before walk tokens
-   */
-  processAllTokens(tokens) {
-    return tokens;
+  processAllTokens(e) {
+    return e;
   }
-  /**
-   * Provide function to tokenize markdown
-   */
-  provideLexer() {
-    return this.block ? _Lexer.lex : _Lexer.lexInline;
+  emStrongMask(e) {
+    return e;
   }
-  /**
-   * Provide function to parse tokens
-   */
-  provideParser() {
-    return this.block ? _Parser.parse : _Parser.parseInline;
+  provideLexer(e = this.block) {
+    return e ? _.lex : _.lexInline;
   }
-};
-__publicField(_Hooks, "passThroughHooks", /* @__PURE__ */ new Set([
-  "preprocess",
-  "postprocess",
-  "processAllTokens"
-]));
-var Marked = class {
-  constructor(...args) {
-    __publicField(this, "defaults", _getDefaults());
+  provideParser(e = this.block) {
+    return e ? I.parse : I.parseInline;
+  }
+}, __publicField(_a2, "passThroughHooks", /* @__PURE__ */ new Set(["preprocess", "postprocess", "processAllTokens", "emStrongMask"])), __publicField(_a2, "passThroughHooksRespectAsync", /* @__PURE__ */ new Set(["preprocess", "postprocess", "processAllTokens"])), _a2);
+var In = /* @__PURE__ */ new Set(["options", "parser"]);
+var Cn = /* @__PURE__ */ new Set(["options", "rules", "lexer"]);
+var $n = /* @__PURE__ */ new Set(["options", "block"]);
+function X(a2, e) {
+  if (Array.isArray(e)) for (let t = 0; t < e.length; t++) a2.push(e[t]);
+  else a2.push(e);
+}
+var _e2, _fe_instances, t_fn2, n_fn2, _a3;
+var fe = (_a3 = class {
+  constructor(...e) {
+    __privateAdd(this, _fe_instances);
+    __privateAdd(this, _e2, 0);
+    __publicField(this, "defaults", ne());
     __publicField(this, "options", this.setOptions);
-    __publicField(this, "parse", this.parseMarkdown(true));
-    __publicField(this, "parseInline", this.parseMarkdown(false));
-    __publicField(this, "Parser", _Parser);
-    __publicField(this, "Renderer", _Renderer);
-    __publicField(this, "TextRenderer", _TextRenderer);
-    __publicField(this, "Lexer", _Lexer);
-    __publicField(this, "Tokenizer", _Tokenizer);
-    __publicField(this, "Hooks", _Hooks);
-    this.use(...args);
+    __publicField(this, "parse", __privateMethod(this, _fe_instances, t_fn2).call(this, true));
+    __publicField(this, "parseInline", __privateMethod(this, _fe_instances, t_fn2).call(this, false));
+    __publicField(this, "Parser", I);
+    __publicField(this, "Renderer", j);
+    __publicField(this, "TextRenderer", F);
+    __publicField(this, "Lexer", _);
+    __publicField(this, "Tokenizer", L);
+    __publicField(this, "Hooks", B);
+    this.use(...e);
   }
-  /**
-   * Run callback for every token
-   */
-  walkTokens(tokens, callback) {
-    var _a, _b;
-    let values = [];
-    for (const token of tokens) {
-      values = values.concat(callback.call(this, token));
-      switch (token.type) {
-        case "table": {
-          const tableToken = token;
-          for (const cell of tableToken.header) {
-            values = values.concat(this.walkTokens(cell.tokens, callback));
+  walkTokens(e, t) {
+    return this.walkTokensWithExtensions(e, t, this.defaults.extensions);
+  }
+  walkTokensWithExtensions(e, t, n) {
+    let r = [];
+    for (let s of e) switch (X(r, t.call(this, s)), s.type) {
+      case "table": {
+        let i = s;
+        for (let o of i.header) X(r, this.walkTokensWithExtensions(o.tokens, t, n));
+        for (let o of i.rows) for (let l of o) X(r, this.walkTokensWithExtensions(l.tokens, t, n));
+        break;
+      }
+      case "list": {
+        let i = s;
+        X(r, this.walkTokensWithExtensions(i.items, t, n));
+        break;
+      }
+      default: {
+        let i = s, o = (n == null ? void 0 : n.childTokens) && Object.hasOwn(n.childTokens, i.type) ? n.childTokens[i.type] : void 0;
+        o ? o.forEach((l) => {
+          if (i[l]) {
+            let c = i[l].flat(1 / 0);
+            X(r, this.walkTokensWithExtensions(c, t, n));
           }
-          for (const row of tableToken.rows) {
-            for (const cell of row) {
-              values = values.concat(this.walkTokens(cell.tokens, callback));
-            }
-          }
-          break;
-        }
-        case "list": {
-          const listToken = token;
-          values = values.concat(this.walkTokens(listToken.items, callback));
-          break;
-        }
-        default: {
-          const genericToken = token;
-          if ((_b = (_a = this.defaults.extensions) == null ? void 0 : _a.childTokens) == null ? void 0 : _b[genericToken.type]) {
-            this.defaults.extensions.childTokens[genericToken.type].forEach((childTokens) => {
-              const tokens2 = genericToken[childTokens].flat(Infinity);
-              values = values.concat(this.walkTokens(tokens2, callback));
-            });
-          } else if (genericToken.tokens) {
-            values = values.concat(this.walkTokens(genericToken.tokens, callback));
-          }
-        }
+        }) : i.tokens && X(r, this.walkTokensWithExtensions(i.tokens, t, n));
       }
     }
-    return values;
+    return r;
   }
-  use(...args) {
-    const extensions = this.defaults.extensions || { renderers: {}, childTokens: {} };
-    args.forEach((pack) => {
-      const opts = { ...pack };
-      opts.async = this.defaults.async || opts.async || false;
-      if (pack.extensions) {
-        pack.extensions.forEach((ext) => {
-          if (!ext.name) {
-            throw new Error("extension name required");
-          }
-          if ("renderer" in ext) {
-            const prevRenderer = extensions.renderers[ext.name];
-            if (prevRenderer) {
-              extensions.renderers[ext.name] = function(...args2) {
-                let ret = ext.renderer.apply(this, args2);
-                if (ret === false) {
-                  ret = prevRenderer.apply(this, args2);
-                }
-                return ret;
-              };
-            } else {
-              extensions.renderers[ext.name] = ext.renderer;
-            }
-          }
-          if ("tokenizer" in ext) {
-            if (!ext.level || ext.level !== "block" && ext.level !== "inline") {
-              throw new Error("extension level must be 'block' or 'inline'");
-            }
-            const extLevel = extensions[ext.level];
-            if (extLevel) {
-              extLevel.unshift(ext.tokenizer);
-            } else {
-              extensions[ext.level] = [ext.tokenizer];
-            }
-            if (ext.start) {
-              if (ext.level === "block") {
-                if (extensions.startBlock) {
-                  extensions.startBlock.push(ext.start);
-                } else {
-                  extensions.startBlock = [ext.start];
-                }
-              } else if (ext.level === "inline") {
-                if (extensions.startInline) {
-                  extensions.startInline.push(ext.start);
-                } else {
-                  extensions.startInline = [ext.start];
-                }
-              }
-            }
-          }
-          if ("childTokens" in ext && ext.childTokens) {
-            extensions.childTokens[ext.name] = ext.childTokens;
-          }
-        });
-        opts.extensions = extensions;
-      }
-      if (pack.renderer) {
-        const renderer = this.defaults.renderer || new _Renderer(this.defaults);
-        for (const prop in pack.renderer) {
-          if (!(prop in renderer)) {
-            throw new Error(`renderer '${prop}' does not exist`);
-          }
-          if (["options", "parser"].includes(prop)) {
-            continue;
-          }
-          const rendererProp = prop;
-          const rendererFunc = pack.renderer[rendererProp];
-          const prevRenderer = renderer[rendererProp];
-          renderer[rendererProp] = (...args2) => {
-            let ret = rendererFunc.apply(renderer, args2);
-            if (ret === false) {
-              ret = prevRenderer.apply(renderer, args2);
-            }
-            return ret || "";
+  use(...e) {
+    let t = this.defaults.extensions || { renderers: /* @__PURE__ */ Object.create(null), childTokens: /* @__PURE__ */ Object.create(null) };
+    return e.forEach((n) => {
+      let r = { ...n };
+      if (r.async = this.defaults.async || r.async || false, n.extensions && (n.extensions.forEach((s) => {
+        if (!s.name) throw new Error("extension name required");
+        if ("renderer" in s && s.renderer) {
+          let i = s.renderer, o = t.renderers[s.name];
+          o ? t.renderers[s.name] = function(...l) {
+            let c = i.apply(this, l);
+            return c === false && (c = o.apply(this, l)), c;
+          } : t.renderers[s.name] = i;
+        }
+        if ("tokenizer" in s && s.tokenizer) {
+          if (!s.level || s.level !== "block" && s.level !== "inline") throw new Error("extension level must be 'block' or 'inline'");
+          let i = t[s.level];
+          i ? i.unshift(s.tokenizer) : t[s.level] = [s.tokenizer], s.start && (s.level === "block" ? t.startBlock ? t.startBlock.push(s.start) : t.startBlock = [s.start] : s.level === "inline" && (t.startInline ? t.startInline.push(s.start) : t.startInline = [s.start]));
+        }
+        "childTokens" in s && s.childTokens && (t.childTokens[s.name] = s.childTokens);
+      }), r.extensions = t), n.renderer) {
+        let s = this.defaults.renderer || new j(this.defaults);
+        for (let i in n.renderer) {
+          if (!(i in s) || i in Object.prototype) throw new Error(`renderer '${i}' does not exist`);
+          if (In.has(i)) continue;
+          let o = i, l = n.renderer[o];
+          if (l === void 0) continue;
+          let c = s[o];
+          s[o] = (...p) => {
+            let u = l.apply(s, p);
+            return u === false && (u = c.apply(s, p)), u === false ? "" : u != null ? u : "";
           };
         }
-        opts.renderer = renderer;
+        r.renderer = s;
       }
-      if (pack.tokenizer) {
-        const tokenizer = this.defaults.tokenizer || new _Tokenizer(this.defaults);
-        for (const prop in pack.tokenizer) {
-          if (!(prop in tokenizer)) {
-            throw new Error(`tokenizer '${prop}' does not exist`);
-          }
-          if (["options", "rules", "lexer"].includes(prop)) {
-            continue;
-          }
-          const tokenizerProp = prop;
-          const tokenizerFunc = pack.tokenizer[tokenizerProp];
-          const prevTokenizer = tokenizer[tokenizerProp];
-          tokenizer[tokenizerProp] = (...args2) => {
-            let ret = tokenizerFunc.apply(tokenizer, args2);
-            if (ret === false) {
-              ret = prevTokenizer.apply(tokenizer, args2);
-            }
-            return ret;
+      if (n.tokenizer) {
+        let s = this.defaults.tokenizer || new L(this.defaults);
+        for (let i in n.tokenizer) {
+          if (!(i in s) || i in Object.prototype) throw new Error(`tokenizer '${i}' does not exist`);
+          if (Cn.has(i)) continue;
+          let o = i, l = n.tokenizer[o];
+          if (l === void 0) continue;
+          let c = s[o];
+          s[o] = (...p) => {
+            let u = l.apply(s, p);
+            return u === false && (u = c.apply(s, p)), u;
           };
         }
-        opts.tokenizer = tokenizer;
+        r.tokenizer = s;
       }
-      if (pack.hooks) {
-        const hooks = this.defaults.hooks || new _Hooks();
-        for (const prop in pack.hooks) {
-          if (!(prop in hooks)) {
-            throw new Error(`hook '${prop}' does not exist`);
-          }
-          if (["options", "block"].includes(prop)) {
-            continue;
-          }
-          const hooksProp = prop;
-          const hooksFunc = pack.hooks[hooksProp];
-          const prevHook = hooks[hooksProp];
-          if (_Hooks.passThroughHooks.has(prop)) {
-            hooks[hooksProp] = (arg) => {
-              if (this.defaults.async) {
-                return Promise.resolve(hooksFunc.call(hooks, arg)).then((ret2) => {
-                  return prevHook.call(hooks, ret2);
-                });
-              }
-              const ret = hooksFunc.call(hooks, arg);
-              return prevHook.call(hooks, ret);
+      if (n.hooks) {
+        let s = this.defaults.hooks || new B();
+        for (let i in n.hooks) {
+          if (!(i in s) || i in Object.prototype) throw new Error(`hook '${i}' does not exist`);
+          if ($n.has(i)) continue;
+          let o = i, l = n.hooks[o];
+          if (l === void 0) continue;
+          let c = s[o];
+          if (B.passThroughHooks.has(i)) {
+            let p = B.passThroughHooksRespectAsync.has(i);
+            s[o] = function(u) {
+              var _a4, _b, _c;
+              let x = (_c = this && typeof this == "object" ? "options" in this && this.options ? this : "lexer" in this ? (_b = (_a4 = this.lexer) == null ? void 0 : _a4.options) == null ? void 0 : _b.hooks : void 0 : void 0) != null ? _c : s;
+              if (p && x.options.async) return (async () => {
+                let f = await l.call(x, u);
+                return c.call(x, f);
+              })();
+              let b = l.call(x, u);
+              return c.call(x, b);
             };
-          } else {
-            hooks[hooksProp] = (...args2) => {
-              let ret = hooksFunc.apply(hooks, args2);
-              if (ret === false) {
-                ret = prevHook.apply(hooks, args2);
-              }
-              return ret;
-            };
-          }
+          } else s[o] = function(...p) {
+            let u = this && typeof this == "object" && this.options ? this : s;
+            if (u.options.async) return (async () => {
+              let b = await l.apply(u, p);
+              return b === false && (b = await c.apply(u, p)), b;
+            })();
+            let x = l.apply(u, p);
+            return x === false && (x = c.apply(u, p)), x;
+          };
         }
-        opts.hooks = hooks;
+        r.hooks = s;
       }
-      if (pack.walkTokens) {
-        const walkTokens2 = this.defaults.walkTokens;
-        const packWalktokens = pack.walkTokens;
-        opts.walkTokens = function(token) {
-          let values = [];
-          values.push(packWalktokens.call(this, token));
-          if (walkTokens2) {
-            values = values.concat(walkTokens2.call(this, token));
-          }
-          return values;
+      if (n.walkTokens) {
+        let s = this.defaults.walkTokens, i = n.walkTokens;
+        r.walkTokens = function(o) {
+          let l = [];
+          return X(l, i.call(this, o)), s && X(l, s.call(this, o)), l;
         };
       }
-      this.defaults = { ...this.defaults, ...opts };
-    });
-    return this;
+      this.defaults = { ...this.defaults, ...r };
+    }), this;
   }
-  setOptions(opt) {
-    this.defaults = { ...this.defaults, ...opt };
-    return this;
+  setOptions(e) {
+    return this.defaults = { ...this.defaults, ...e }, this;
   }
-  lexer(src, options2) {
-    return _Lexer.lex(src, options2 != null ? options2 : this.defaults);
+  lexer(e, t) {
+    return _.lex(e, t != null ? t : this.defaults);
   }
-  parser(tokens, options2) {
-    return _Parser.parse(tokens, options2 != null ? options2 : this.defaults);
+  parser(e, t) {
+    return I.parse(e, t != null ? t : this.defaults);
   }
-  parseMarkdown(blockType) {
-    const parse = (src, options2) => {
-      const origOpt = { ...options2 };
-      const opt = { ...this.defaults, ...origOpt };
-      const throwError = this.onError(!!opt.silent, !!opt.async);
-      if (this.defaults.async === true && origOpt.async === false) {
-        return throwError(new Error("marked(): The async option was set to true by an extension. Remove async: false from the parse options object to return a Promise."));
-      }
-      if (typeof src === "undefined" || src === null) {
-        return throwError(new Error("marked(): input parameter is undefined or null"));
-      }
-      if (typeof src !== "string") {
-        return throwError(new Error("marked(): input parameter is of type " + Object.prototype.toString.call(src) + ", string expected"));
-      }
-      if (opt.hooks) {
-        opt.hooks.options = opt;
-        opt.hooks.block = blockType;
-      }
-      const lexer2 = opt.hooks ? opt.hooks.provideLexer() : blockType ? _Lexer.lex : _Lexer.lexInline;
-      const parser2 = opt.hooks ? opt.hooks.provideParser() : blockType ? _Parser.parse : _Parser.parseInline;
-      if (opt.async) {
-        return Promise.resolve(opt.hooks ? opt.hooks.preprocess(src) : src).then((src2) => lexer2(src2, opt)).then((tokens) => opt.hooks ? opt.hooks.processAllTokens(tokens) : tokens).then((tokens) => opt.walkTokens ? Promise.all(this.walkTokens(tokens, opt.walkTokens)).then(() => tokens) : tokens).then((tokens) => parser2(tokens, opt)).then((html2) => opt.hooks ? opt.hooks.postprocess(html2) : html2).catch(throwError);
-      }
-      try {
-        if (opt.hooks) {
-          src = opt.hooks.preprocess(src);
-        }
-        let tokens = lexer2(src, opt);
-        if (opt.hooks) {
-          tokens = opt.hooks.processAllTokens(tokens);
-        }
-        if (opt.walkTokens) {
-          this.walkTokens(tokens, opt.walkTokens);
-        }
-        let html2 = parser2(tokens, opt);
-        if (opt.hooks) {
-          html2 = opt.hooks.postprocess(html2);
-        }
-        return html2;
-      } catch (e) {
-        return throwError(e);
-      }
-    };
-    return parse;
-  }
-  onError(silent, async) {
-    return (e) => {
-      e.message += "\nPlease report this to https://github.com/markedjs/marked.";
-      if (silent) {
-        const msg = "<p>An error occurred:</p><pre>" + escape$1(e.message + "", true) + "</pre>";
-        if (async) {
-          return Promise.resolve(msg);
-        }
-        return msg;
-      }
-      if (async) {
-        return Promise.reject(e);
-      }
-      throw e;
-    };
-  }
-};
-var markedInstance = new Marked();
-function marked(src, opt) {
-  return markedInstance.parse(src, opt);
+}, _e2 = new WeakMap(), _fe_instances = new WeakSet(), t_fn2 = function(e) {
+  return (n, r) => {
+    let s = { ...r }, i = { ...this.defaults, ...s }, o = __privateMethod(this, _fe_instances, n_fn2).call(this, !!i.silent, !!i.async);
+    if (this.defaults.async === true && s.async === false) return o(new Error("marked(): The async option was set to true by an extension. Remove async: false from the parse options object to return a Promise."));
+    if (typeof n > "u" || n === null) return o(new Error("marked(): input parameter is undefined or null"));
+    if (typeof n != "string") return o(new Error("marked(): input parameter is of type " + Object.prototype.toString.call(n) + ", string expected"));
+    if (i.hooks && ((i.async || __privateGet(this, _e2) || i.hooks !== this.defaults.hooks) && Object.getPrototypeOf(i.hooks) === B.prototype && (i.hooks = Object.assign(Object.create(B.prototype), i.hooks)), i.hooks.options = i, i.hooks.block = e), i.async) return (async () => {
+      let c = i.hooks ? await i.hooks.preprocess(n) : n, u = await (i.hooks ? await i.hooks.provideLexer(e) : e ? _.lex : _.lexInline)(c, i), x = i.hooks ? await i.hooks.processAllTokens(u) : u;
+      i.walkTokens && await Promise.all(this.walkTokensWithExtensions(x, i.walkTokens, i.extensions));
+      let f = await (i.hooks ? await i.hooks.provideParser(e) : e ? I.parse : I.parseInline)(x, i);
+      return i.hooks ? await i.hooks.postprocess(f) : f;
+    })().catch(o);
+    let l = i.hooks;
+    try {
+      l && (__privateWrapper(this, _e2)._++, n = l.preprocess(n));
+      let p = (i.hooks ? i.hooks.provideLexer(e) : e ? _.lex : _.lexInline)(n, i);
+      i.hooks && (p = i.hooks.processAllTokens(p)), i.walkTokens && this.walkTokensWithExtensions(p, i.walkTokens, i.extensions);
+      let x = (i.hooks ? i.hooks.provideParser(e) : e ? I.parse : I.parseInline)(p, i);
+      return i.hooks && (x = i.hooks.postprocess(x)), x;
+    } catch (c) {
+      return o(c);
+    } finally {
+      l && __privateWrapper(this, _e2)._--;
+    }
+  };
+}, n_fn2 = function(e, t) {
+  return (n) => {
+    let r = n instanceof Error ? n : new Error(String(n)), s = r.message + `
+Please report this to https://github.com/markedjs/marked.`;
+    if (e) {
+      let i = "<p>An error occurred:</p><pre>" + S(s, true) + "</pre>";
+      return t ? Promise.resolve(i) : i;
+    }
+    try {
+      r.message = s;
+    } catch (e2) {
+    }
+    if (t) return Promise.reject(r);
+    throw r;
+  };
+}, _a3);
+var ee = new fe();
+function P(a2, e) {
+  return ee.parse(a2, e);
 }
-marked.options = marked.setOptions = function(options2) {
-  markedInstance.setOptions(options2);
-  marked.defaults = markedInstance.defaults;
-  changeDefaults(marked.defaults);
-  return marked;
+function Ln(a2, e) {
+  return ee.parseInline(a2, e);
+}
+P.options = P.setOptions = function(a2) {
+  return ee.setOptions(a2), P.defaults = ee.defaults, Se(P.defaults), P;
 };
-marked.getDefaults = _getDefaults;
-marked.defaults = _defaults;
-marked.use = function(...args) {
-  markedInstance.use(...args);
-  marked.defaults = markedInstance.defaults;
-  changeDefaults(marked.defaults);
-  return marked;
+P.getDefaults = ne;
+P.defaults = E;
+function An(...a2) {
+  return ee.use(...a2), P.defaults = ee.defaults, Se(P.defaults), P;
+}
+P.use = An;
+P.walkTokens = function(a2, e) {
+  return ee.walkTokens(a2, e);
 };
-marked.walkTokens = function(tokens, callback) {
-  return markedInstance.walkTokens(tokens, callback);
-};
-marked.parseInline = markedInstance.parseInline;
-marked.Parser = _Parser;
-marked.parser = _Parser.parse;
-marked.Renderer = _Renderer;
-marked.TextRenderer = _TextRenderer;
-marked.Lexer = _Lexer;
-marked.lexer = _Lexer.lex;
-marked.Tokenizer = _Tokenizer;
-marked.Hooks = _Hooks;
-marked.parse = marked;
-var options = marked.options;
-var setOptions = marked.setOptions;
-var use = marked.use;
-var walkTokens = marked.walkTokens;
-var parseInline = marked.parseInline;
-var parser = _Parser.parse;
-var lexer = _Lexer.lex;
+P.parseInline = Ln;
+P.Parser = I;
+P.parser = I.parse;
+P.Renderer = j;
+P.TextRenderer = F;
+P.Lexer = _;
+P.lexer = _.lex;
+P.Tokenizer = L;
+P.Hooks = B;
+P.parse = P;
+var Tr = P.options;
+var wr = P.setOptions;
+var Pr = P.walkTokens;
+var yr = P.parseInline;
+var _r = I.parse;
+var Ir = _.lex;
 
 // src/converter/attachment-name.ts
 var import_crypto3 = require("crypto");
@@ -3851,8 +3537,8 @@ function openingFence(line) {
   return { delimiter: match[1] };
 }
 function closesFence(line, fence) {
-  const candidate = line.replace(/^ {0,3}/, "");
-  return candidate.startsWith(fence.delimiter) && /^[~`]* *$/.test(candidate.slice(fence.delimiter.length));
+  const match = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
+  return match !== null && match[1].startsWith(fence.delimiter);
 }
 var calloutExtension = {
   name: "obsidian-callout",
@@ -3874,8 +3560,8 @@ var calloutExtension = {
       if (!remaining.startsWith(">")) {
         break;
       }
-      const newline2 = remaining.indexOf("\n");
-      const lineLength = newline2 === -1 ? remaining.length : newline2 + 1;
+      const newline = remaining.indexOf("\n");
+      const lineLength = newline === -1 ? remaining.length : newline + 1;
       const line = remaining.slice(0, lineLength);
       const bodyLine = line.replace(/^>[ \t]?/, "");
       const bodyLineWithoutEnding = bodyLine.replace(/\r?\n$/, "");
@@ -3957,15 +3643,15 @@ var wikiLinkExtension = {
     }
     const headingSeparator = targetWithHeading.indexOf("#");
     const target = headingSeparator === -1 ? targetWithHeading : targetWithHeading.slice(0, headingSeparator);
-    const heading2 = headingSeparator === -1 ? null : nullablePart(targetWithHeading.slice(headingSeparator + 1));
-    if (!target && !heading2) {
+    const heading = headingSeparator === -1 ? null : nullablePart(targetWithHeading.slice(headingSeparator + 1));
+    if (!target && !heading) {
       return void 0;
     }
     const token = {
       type: "obsidian-wikilink",
       raw: match[0],
       target,
-      heading: heading2,
+      heading,
       alias,
       embed
     };
@@ -3973,7 +3659,7 @@ var wikiLinkExtension = {
   }
 };
 function createMarked() {
-  return new Marked({
+  return new fe({
     extensions: [calloutExtension, imageExtension, wikiLinkExtension]
   });
 }
@@ -4012,8 +3698,8 @@ function xmlCharacters(value) {
   return Array.from(
     value,
     (character) => {
-      var _a;
-      return isXmlCharacter((_a = character.codePointAt(0)) != null ? _a : 0) ? character : "\uFFFD";
+      var _a4;
+      return isXmlCharacter((_a4 = character.codePointAt(0)) != null ? _a4 : 0) ? character : "\uFFFD";
     }
   ).join("");
 }
@@ -4021,7 +3707,7 @@ function escapeXml(value) {
   return xmlCharacters(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
 }
 function markedText(value) {
-  return xmlCharacters(value).replace(/&#39;/g, "&apos;").replace(/&(?!(?:amp|lt|gt|quot|apos);)/g, "&amp;");
+  return escapeXml(value).replace(/&amp;(amp|lt|gt|quot|apos);/g, "&$1;");
 }
 function hasOnlyXmlEntities(value) {
   return xmlCharacters(value) === value && !/&(?!(?:amp|lt|gt|quot|apos);)/.test(value);
@@ -4048,30 +3734,30 @@ function hasSafeAttributes(value) {
   return true;
 }
 function scanXmlFragment(value, stack) {
-  var _a;
+  var _a4;
   const markup = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<[^>]*>/g;
   let offset = 0;
   for (const match of value.matchAll(markup)) {
     const text = value.slice(offset, match.index);
     if (text.includes("<") || !hasSafeCharacterData(text)) return false;
-    const tag2 = match[0];
-    offset = ((_a = match.index) != null ? _a : 0) + tag2.length;
-    if (tag2.startsWith("<!--")) {
-      const comment = tag2.slice(4, -3);
+    const tag = match[0];
+    offset = ((_a4 = match.index) != null ? _a4 : 0) + tag.length;
+    if (tag.startsWith("<!--")) {
+      const comment = tag.slice(4, -3);
       if (comment.includes("--") || comment.endsWith("-") || xmlCharacters(comment) !== comment) return false;
       continue;
     }
-    if (tag2.startsWith("<![CDATA[")) {
-      const cdata = tag2.slice(9, -3);
+    if (tag.startsWith("<![CDATA[")) {
+      const cdata = tag.slice(9, -3);
       if (xmlCharacters(cdata) !== cdata) return false;
       continue;
     }
-    const closing = /^<\/([A-Za-z_][\w.:-]*)\s*>$/.exec(tag2);
+    const closing = /^<\/([A-Za-z_][\w.:-]*)\s*>$/.exec(tag);
     if (closing) {
       if (stack.pop() !== closing[1]) return false;
       continue;
     }
-    const opening = /^<([A-Za-z_][\w.:-]*)([\s\S]*?)(\/?)>$/.exec(tag2);
+    const opening = /^<([A-Za-z_][\w.:-]*)([\s\S]*?)(\/?)>$/.exec(tag);
     if (!opening || opening[1].includes(":") || !hasSafeAttributes(opening[2])) {
       return false;
     }
@@ -4112,9 +3798,9 @@ function markSafeHtml(tokens, safeTokens) {
   }
 }
 function displayText(token) {
-  var _a;
+  var _a4;
   if (token.alias !== null) return token.alias;
-  if (!token.target) return (_a = token.heading) != null ? _a : "";
+  if (!token.target) return (_a4 = token.heading) != null ? _a4 : "";
   return token.heading === null ? token.target : `${token.target}#${token.heading}`;
 }
 function calloutMacroName(type) {
@@ -4131,15 +3817,12 @@ function calloutMacroName(type) {
       return "info";
   }
 }
-function parseItemBody(parser2, item) {
-  return parser2.parse(item.tokens, !!item.loose);
-}
 function convertMarkdown(markdown, context) {
   const renderedImages = [];
   const issues = [];
   const safeHtmlTokens = /* @__PURE__ */ new WeakSet();
   let taskId = 0;
-  const renderer = new _Renderer();
+  const renderer = new j();
   renderer.heading = function(token) {
     return `<h${token.depth}>${this.parser.parseInline(token.tokens)}</h${token.depth}>
 `;
@@ -4157,6 +3840,7 @@ function convertMarkdown(markdown, context) {
   renderer.hr = function() {
     return "<hr/>\n";
   };
+  renderer.checkbox = () => "";
   renderer.list = function(token) {
     const normalTag = token.ordered ? "ol" : "ul";
     let output = "";
@@ -4173,14 +3857,14 @@ function convertMarkdown(markdown, context) {
         const tasks = segment.map((item) => {
           const status = item.checked ? "complete" : "incomplete";
           const id = ++taskId;
-          return `<ac:task><ac:task-id>${id}</ac:task-id><ac:task-status>${status}</ac:task-status><ac:task-body>${parseItemBody(this.parser, item)}</ac:task-body></ac:task>`;
+          return `<ac:task><ac:task-id>${id}</ac:task-id><ac:task-status>${status}</ac:task-status><ac:task-body>${this.parser.parse(item.tokens)}</ac:task-body></ac:task>`;
         }).join("\n");
         output += `<ac:task-list>${tasks}</ac:task-list>
 `;
       } else {
         const start = token.ordered ? (token.start || 1) + segmentIndex : 1;
         const startAttribute = token.ordered && start !== 1 ? ` start="${start}"` : "";
-        const items = segment.map((item) => `<li>${parseItemBody(this.parser, item)}</li>`).join("\n");
+        const items = segment.map((item) => `<li>${this.parser.parse(item.tokens)}</li>`).join("\n");
         output += `<${normalTag}${startAttribute}>${items}</${normalTag}>
 `;
       }
@@ -4214,7 +3898,7 @@ function convertMarkdown(markdown, context) {
     return `<em>${this.parser.parseInline(token.tokens)}</em>`;
   };
   renderer.codespan = function(token) {
-    return `<code>${markedText(token.text)}</code>`;
+    return `<code>${escapeXml(token.text)}</code>`;
   };
   renderer.br = function() {
     return "<br/>";
@@ -4232,8 +3916,8 @@ function convertMarkdown(markdown, context) {
     return `<ac:image${altAttribute}><ri:url ri:value="${escapeXml(token.href)}"/></ac:image>`;
   };
   renderer.text = function(token) {
-    var _a;
-    if ("tokens" in token && ((_a = token.tokens) == null ? void 0 : _a.length)) {
+    var _a4;
+    if ("tokens" in token && ((_a4 = token.tokens) == null ? void 0 : _a4.length)) {
       return this.parser.parseInline(token.tokens);
     }
     return markedText(token.text);
@@ -4261,12 +3945,12 @@ function convertMarkdown(markdown, context) {
   const imageRenderer = {
     name: "obsidian-image",
     renderer(genericToken) {
-      var _a;
+      var _a4;
       const token = genericToken;
       const resolvedPath = context.resolveLink(token.target, context.sourcePath);
       if (resolvedPath === null) {
         issues.push({ code: "unresolved-image", target: token.target });
-        return escapeXml((_a = token.alt) != null ? _a : token.target);
+        return escapeXml((_a4 = token.alt) != null ? _a4 : token.target);
       }
       const attachmentName = attachmentNameForPath(resolvedPath);
       renderedImages.push({
@@ -4290,13 +3974,13 @@ function convertMarkdown(markdown, context) {
 `;
     }
   };
-  const marked2 = new Marked({
+  const marked = new fe({
     renderer,
     extensions: [wikiLinkRenderer, imageRenderer, calloutRenderer]
   });
   const parsed = parseObsidianMarkdown(markdown);
   markSafeHtml(parsed.tokens, safeHtmlTokens);
-  const storage = marked2.parser(parsed.tokens);
+  const storage = marked.parser(parsed.tokens);
   const images = renderedImages.filter(
     (image, index, all) => all.findIndex(
       (candidate) => candidate.resolvedPath === image.resolvedPath && candidate.attachmentName === image.attachmentName
@@ -4457,8 +4141,8 @@ var ObsidianNoteRepository = class {
     return candidates;
   }
   resolveLink(target, sourcePath) {
-    var _a, _b;
-    return (_b = (_a = this.app.metadataCache.getFirstLinkpathDest(target, sourcePath)) == null ? void 0 : _a.path) != null ? _b : null;
+    var _a4, _b;
+    return (_b = (_a4 = this.app.metadataCache.getFirstLinkpathDest(target, sourcePath)) == null ? void 0 : _a4.path) != null ? _b : null;
   }
   async readBinary(path) {
     return this.app.vault.readBinary(this.getFile(path));
@@ -4522,8 +4206,8 @@ var Publisher = class {
       pageUrl: pageUrl(baseUrl, page.id, page.webui)
     };
   }
-  async *publish(files, destination, signal, options2 = {}) {
-    var _a, _b, _c, _d, _e, _f;
+  async *publish(files, destination, signal, options = {}) {
+    var _a4, _b, _c, _d, _e3, _f;
     let succeeded = 0;
     let failed = 0;
     let claim = null;
@@ -4543,22 +4227,22 @@ var Publisher = class {
         yield completeEvent(files.length, 0);
         return;
       }
-      const { overwrite } = options2;
+      const { overwrite } = options;
       if (overwrite !== void 0 && prepared.candidates.length !== 1) {
         throw new Error("Select exactly one note to overwrite a page.");
       }
-      const childPaths = (_a = overwrite ? void 0 : options2.outgoingChildPaths) != null ? _a : /* @__PURE__ */ new Set();
+      const childPaths = (_a4 = overwrite ? void 0 : options.outgoingChildPaths) != null ? _a4 : /* @__PURE__ */ new Set();
       const childCandidates = prepared.candidates.filter((candidate) => childPaths.has(candidate.path));
       const preservedChildCandidates = prepared.candidates.filter(
         (candidate) => {
-          var _a2;
-          return overwrite === void 0 && !childPaths.has(candidate.path) && ((_a2 = candidate.publication) == null ? void 0 : _a2.destinationParentPageId) !== void 0 && candidate.publication.parentPageId !== candidate.publication.destinationParentPageId;
+          var _a5;
+          return overwrite === void 0 && !childPaths.has(candidate.path) && ((_a5 = candidate.publication) == null ? void 0 : _a5.destinationParentPageId) !== void 0 && candidate.publication.parentPageId !== candidate.publication.destinationParentPageId;
         }
       );
       const initialCandidates = prepared.candidates.filter(
         (candidate) => !childPaths.has(candidate.path) && !preservedChildCandidates.includes(candidate)
       );
-      if (childCandidates.length > 0 && (options2.mainPath === void 0 || childPaths.has(options2.mainPath) || !prepared.filesByPath.has(options2.mainPath))) {
+      if (childCandidates.length > 0 && (options.mainPath === void 0 || childPaths.has(options.mainPath) || !prepared.filesByPath.has(options.mainPath))) {
         yield { type: "failed", title: null, phase: "preflight", error: "Child-page publishing requires the selected current note." };
         yield completeEvent(files.length, 0);
         return;
@@ -4613,7 +4297,7 @@ var Publisher = class {
         }
         plan.pages.push(...childPlan.pages);
       }
-      const mainPage = plan.pages.find((page) => page.note.path === options2.mainPath);
+      const mainPage = plan.pages.find((page) => page.note.path === options.mainPath);
       const misplaced = await this.findMisplacedChildren(childCandidates, (_b = mainPage == null ? void 0 : mainPage.pageId) != null ? _b : null, signal);
       if (misplaced.length > 0) {
         for (const child of misplaced) {
@@ -4683,7 +4367,7 @@ var Publisher = class {
           }
           yield { type: "page-created", title: planned.note.title };
           resolved.push({ file, planned, pageId: page.id, webui: page.webui });
-          if (planned.note.path === options2.mainPath && !childrenPlanned) {
+          if (planned.note.path === options.mainPath && !childrenPlanned) {
             const childPlan = await this.buildChildPlan(childCandidates, destination, plan.snapshot, page.id, signal);
             if (!childPlan.ok) {
               for (const issue of childPlan.issues) yield { type: "failed", title: issue.path, phase: "preflight", error: issue.message };
@@ -4712,7 +4396,7 @@ var Publisher = class {
           }
         }
         resolved.push({ file, planned, pageId, webui: null });
-        if (planned.note.path === options2.mainPath && !childrenPlanned) {
+        if (planned.note.path === options.mainPath && !childrenPlanned) {
           const childPlan = await this.buildChildPlan(childCandidates, destination, plan.snapshot, pageId, signal);
           if (!childPlan.ok) {
             for (const issue of childPlan.issues) yield { type: "failed", title: issue.path, phase: "preflight", error: issue.message };
@@ -4781,7 +4465,7 @@ var Publisher = class {
             pageUrl: pageUrl(
               plan.snapshot.baseUrl,
               item.pageId,
-              current.title === title ? (_e = current.webui) != null ? _e : item.webui : null
+              current.title === title ? (_e3 = current.webui) != null ? _e3 : item.webui : null
             ),
             // For a kept Confluence title, keep the old value so the rename stays detectable.
             // An overwrite drops it: a stale value could match and rename the page next time.
@@ -4852,10 +4536,10 @@ var Publisher = class {
    * child plan would reject them only after the main page had been created.
    */
   async findMisplacedChildren(children, mainPageId, signal) {
-    var _a, _b, _c;
+    var _a4, _b, _c;
     const misplaced = [];
     for (const child of children) {
-      const savedPageId2 = (_c = (_a = child.publication) == null ? void 0 : _a.pageId) != null ? _c : (_b = child.legacyPublication) == null ? void 0 : _b.pageId;
+      const savedPageId2 = (_c = (_a4 = child.publication) == null ? void 0 : _a4.pageId) != null ? _c : (_b = child.legacyPublication) == null ? void 0 : _b.pageId;
       if (savedPageId2 === void 0) continue;
       signal.throwIfAborted();
       const page = await this.dependencies.repository.getPage(savedPageId2, signal);
@@ -4964,8 +4648,8 @@ var Publisher = class {
   }
 };
 function assertStillReviewed(page, reviewed, planned, snapshot) {
-  var _a;
-  if (page.version !== reviewed.version || page.spaceKey !== snapshot.spaceKey || page.parentPageId !== ((_a = planned.parentPageId) != null ? _a : snapshot.parentPageId) || !sameOwnership(page.ownership, {
+  var _a4;
+  if (page.version !== reviewed.version || page.spaceKey !== snapshot.spaceKey || page.parentPageId !== ((_a4 = planned.parentPageId) != null ? _a4 : snapshot.parentPageId) || !sameOwnership(page.ownership, {
     schemaVersion: 1,
     destinationId: snapshot.destinationId,
     sourcePath: planned.note.path
@@ -4980,8 +4664,8 @@ function withRemainingClaim(error, remaining) {
   return remaining === null ? error : new Error(`${errorMessage(error)} ${remaining}`);
 }
 function isPublishedPage(sourcePath, record, page, destination) {
-  var _a;
-  return page.id === record.pageId && page.spaceKey === destination.spaceKey && page.parentPageId === record.parentPageId && ((_a = page.ownership) == null ? void 0 : _a.schemaVersion) === 1 && page.ownership.destinationId === destination.destinationId && page.ownership.sourcePath === sourcePath;
+  var _a4;
+  return page.id === record.pageId && page.spaceKey === destination.spaceKey && page.parentPageId === record.parentPageId && ((_a4 = page.ownership) == null ? void 0 : _a4.schemaVersion) === 1 && page.ownership.destinationId === destination.destinationId && page.ownership.sourcePath === sourcePath;
 }
 function createCleanupSignal() {
   const controller = new AbortController();
@@ -5046,16 +4730,16 @@ function pageUrl(baseUrl, pageId, webui) {
   return `${normalized}/pages/viewpage.action?pageId=${encodeURIComponent(pageId)}`;
 }
 function mimeTypeForPath(path) {
-  var _a;
+  var _a4;
   const extension = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
-  return (_a = {
+  return (_a4 = {
     png: "image/png",
     jpg: "image/jpeg",
     jpeg: "image/jpeg",
     gif: "image/gif",
     svg: "image/svg+xml",
     webp: "image/webp"
-  }[extension]) != null ? _a : "application/octet-stream";
+  }[extension]) != null ? _a4 : "application/octet-stream";
 }
 function isAbort(error) {
   if (error instanceof DOMException && error.name === "AbortError") return true;
@@ -5111,7 +4795,7 @@ var ConfluenceRepository = class {
     return parseOwnershipProperty(pageId, response);
   }
   async findPagesByTitle(spaceKey, title, signal) {
-    var _a;
+    var _a4;
     const query = new URLSearchParams({
       type: "page",
       spaceKey,
@@ -5133,7 +4817,7 @@ var ConfluenceRepository = class {
         const ownership = await this.fetchOwnership(page.id, signal);
         pages.push(resolvePage(page, ownership));
       }
-      path = (_a = collection._links) == null ? void 0 : _a.next;
+      path = (_a4 = collection._links) == null ? void 0 : _a4.next;
     }
     return pages;
   }
@@ -5199,7 +4883,7 @@ var ConfluenceRepository = class {
     return attachments;
   }
   async fetchAttachments(pageId, signal) {
-    var _a;
+    var _a4;
     let path = `/rest/api/content/${encodeURIComponent(pageId)}/child/attachment?limit=${ATTACHMENT_LIMIT}&expand=metadata`;
     const visited = /* @__PURE__ */ new Set();
     const attachments = /* @__PURE__ */ new Map();
@@ -5213,15 +4897,15 @@ var ConfluenceRepository = class {
       for (const attachment of collection.results) {
         attachments.set(attachment.title, attachment);
       }
-      path = (_a = collection._links) == null ? void 0 : _a.next;
+      path = (_a4 = collection._links) == null ? void 0 : _a4.next;
     }
     return attachments;
   }
   async putAttachment(pageId, filename, data, mimeType, signal) {
-    var _a, _b;
+    var _a4, _b;
     const multipart = buildMultipart(filename, data, mimeType);
     const attachments = await this.listAttachments(pageId, signal);
-    const existing = (_b = attachments.get(filename)) != null ? _b : (_a = this.uploadedAttachmentAliases.get(pageId)) == null ? void 0 : _a.get(filename);
+    const existing = (_b = attachments.get(filename)) != null ? _b : (_a4 = this.uploadedAttachmentAliases.get(pageId)) == null ? void 0 : _a4.get(filename);
     const encodedPageId = encodeURIComponent(pageId);
     const path = existing === void 0 ? `/rest/api/content/${encodedPageId}/child/attachment` : `/rest/api/content/${encodedPageId}/child/attachment/${encodeURIComponent(existing.id)}/data`;
     const response = await this.transport.requestJson({
@@ -5250,13 +4934,13 @@ var ConfluenceRepository = class {
   }
 };
 function resolvePage(page, ownership, fallback) {
-  var _a, _b, _c, _d, _e, _f, _g, _h, _i;
-  const ancestors = (_a = page.ancestors) != null ? _a : [];
+  var _a4, _b, _c, _d, _e3, _f, _g, _h, _i;
+  const ancestors = (_a4 = page.ancestors) != null ? _a4 : [];
   return {
     id: page.id,
     title: page.title,
     spaceKey: (_d = (_c = (_b = page.space) == null ? void 0 : _b.key) != null ? _c : fallback == null ? void 0 : fallback.spaceKey) != null ? _d : "",
-    parentPageId: ancestors.length === 0 ? (_e = fallback == null ? void 0 : fallback.parentPageId) != null ? _e : null : (_g = (_f = ancestors[ancestors.length - 1]) == null ? void 0 : _f.id) != null ? _g : null,
+    parentPageId: ancestors.length === 0 ? (_e3 = fallback == null ? void 0 : fallback.parentPageId) != null ? _e3 : null : (_g = (_f = ancestors[ancestors.length - 1]) == null ? void 0 : _f.id) != null ? _g : null,
     version: page.version.number,
     webui: (_i = (_h = page._links) == null ? void 0 : _h.webui) != null ? _i : null,
     ownership
@@ -5409,7 +5093,7 @@ var ConfluenceCloudRepository = class extends ConfluenceRepository {
     return pages;
   }
   async createPage(spaceKey, parentId, title, body, signal) {
-    var _a;
+    var _a4;
     const spaceId = await this.spaceIdForKey(spaceKey, signal);
     const page = await this.transport.requestJson({
       method: "POST",
@@ -5425,7 +5109,7 @@ var ConfluenceCloudRepository = class extends ConfluenceRepository {
       signal
     });
     if (!isCloudPageResponse(page)) throw new Error("Confluence returned an invalid page response.");
-    return resolveCloudPage({ ...page, parentId: (_a = page.parentId) != null ? _a : parentId }, spaceKey, null);
+    return resolveCloudPage({ ...page, parentId: (_a4 = page.parentId) != null ? _a4 : parentId }, spaceKey, null);
   }
   async setPageOwnership(pageId, ownership, signal) {
     await this.transport.requestJson({
@@ -5580,8 +5264,8 @@ var ConfluenceCloudRepository = class extends ConfluenceRepository {
    * the gateway path), while the transport prefixes every request with the API base path.
    */
   nextPath(collection) {
-    var _a;
-    const next = (_a = collection._links) == null ? void 0 : _a.next;
+    var _a4;
+    const next = (_a4 = collection._links) == null ? void 0 : _a4.next;
     if (next === void 0) return void 0;
     let path = next;
     if (/^[a-z][a-z\d+.-]*:/i.test(next) || next.startsWith("//")) {
@@ -5600,12 +5284,12 @@ var ConfluenceCloudRepository = class extends ConfluenceRepository {
   }
 };
 function resolveCloudPage(page, spaceKey, ownership) {
-  var _a, _b, _c;
+  var _a4, _b, _c;
   return {
     id: page.id,
     title: page.title,
     spaceKey,
-    parentPageId: (_a = page.parentId) != null ? _a : null,
+    parentPageId: (_a4 = page.parentId) != null ? _a4 : null,
     version: page.version.number,
     webui: (_c = (_b = page._links) == null ? void 0 : _b.webui) != null ? _c : null,
     ownership
@@ -5637,7 +5321,7 @@ function isCloudSpaceResponse(value) {
 }
 
 // src/confluence/connection-factory.ts
-function createConfluenceConnection(settings, createTransport = (options2) => new NodeHttpTransport(options2)) {
+function createConfluenceConnection(settings, createTransport = (options) => new NodeHttpTransport(options)) {
   const siteUrl = siteBaseUrl(settings);
   const requestUrl = apiBaseUrl(settings);
   validateConfluenceBaseUrl(siteUrl);
@@ -5732,7 +5416,7 @@ var ConfluencePublisherPlugin = class extends import_obsidian8.Plugin {
     new DestinationSelectModal(this.app, destinations, onChoose).open();
   }
   async reviewPublish(target, selection, picker) {
-    var _a;
+    var _a4;
     if (this.preparingReview || this.activePublish) {
       new import_obsidian8.Notice("A Confluence publish is already in progress.");
       return;
@@ -5747,8 +5431,8 @@ var ConfluencePublisherPlugin = class extends import_obsidian8.Plugin {
         return;
       }
       const { siteUrl, notes, publisher } = this.createPublisher();
-      const options2 = {
-        mainPath: (_a = selection == null ? void 0 : selection.mainFile) == null ? void 0 : _a.path,
+      const options = {
+        mainPath: (_a4 = selection == null ? void 0 : selection.mainFile) == null ? void 0 : _a4.path,
         outgoingChildPaths: selection == null ? void 0 : selection.outgoingChildPaths
       };
       const files = await notes.prepareReview(destination.id, selection == null ? void 0 : selection.files);
@@ -5757,7 +5441,7 @@ var ConfluencePublisherPlugin = class extends import_obsidian8.Plugin {
         new import_obsidian8.Notice("No notes are published to this destination.");
         return;
       }
-      const review = { site: siteUrl, destination, files, options: options2, canGoBack: !!picker };
+      const review = { site: siteUrl, destination, files, options, canGoBack: !!picker };
       new PublishReviewModal(this.app, review, () => {
         picker == null ? void 0 : picker.close();
         void this.runPublish(review, publisher);
@@ -5781,8 +5465,8 @@ var ConfluencePublisherPlugin = class extends import_obsidian8.Plugin {
       const files = await notes.prepareReview(destination.id, [file]);
       const overwrite = await publisher.inspectOverwrite(files[0], destination, reference, signal);
       if (signal.aborted) return;
-      const options2 = { overwrite: { pageId: overwrite.pageId, version: overwrite.version } };
-      const review = { site: siteUrl, destination, files, options: options2, canGoBack: true, overwrite };
+      const options = { overwrite: { pageId: overwrite.pageId, version: overwrite.version } };
+      const review = { site: siteUrl, destination, files, options, canGoBack: true, overwrite };
       new PublishReviewModal(this.app, review, () => {
         picker.close();
         void this.runPublish(review, publisher);
@@ -5802,7 +5486,7 @@ var ConfluencePublisherPlugin = class extends import_obsidian8.Plugin {
     });
     return { siteUrl, notes, publisher };
   }
-  async runPublish({ files, destination, options: options2 }, publisher) {
+  async runPublish({ files, destination, options }, publisher) {
     if (this.activePublish !== null) {
       new import_obsidian8.Notice("A Confluence publish is already running.");
       return;
@@ -5812,7 +5496,7 @@ var ConfluencePublisherPlugin = class extends import_obsidian8.Plugin {
     const progressModal = new ProgressModal(this.app, () => controller.abort());
     progressModal.open();
     try {
-      for await (const event of publisher.publish(files, destination, controller.signal, options2)) {
+      for await (const event of publisher.publish(files, destination, controller.signal, options)) {
         progressModal.handleEvent(event);
       }
     } catch (error) {

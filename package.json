@@ -18,13 +18,13 @@
     "check": "npm run typecheck && npm test && npm run verify:version && npm run build"
   },
   "devDependencies": {
-    "@types/node": "^20.0.0",
-    "esbuild": "^0.28.1",
-    "obsidian": "^1.7.2",
-    "typescript": "^5.5.0",
-    "vitest": "^3.2.4"
+    "@types/node": "^24.19.5",
+    "esbuild": "^0.28.2",
+    "obsidian": "^1.16.0",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
   },
   "dependencies": {
-    "marked": "^14.0.0"
+    "marked": "^18.4.2"
   }
 }

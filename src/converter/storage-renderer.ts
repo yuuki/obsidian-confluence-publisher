@@ -1,7 +1,6 @@
 import {
 	Marked,
 	Renderer,
-	type RendererThis,
 	type Token,
 	type TokenizerAndRendererExtension,
 	type Tokens,
@@ -54,10 +53,8 @@ function escapeXml(value: string): string {
 }
 
 function markedText(value: string): string {
-	// Marked has already escaped token text; escaping it again would double XML entities.
-	return xmlCharacters(value)
-		.replace(/&#39;/g, '&apos;')
-		.replace(/&(?!(?:amp|lt|gt|quot|apos);)/g, '&amp;');
+	// Marked 18 returns raw text. Preserve only the five predefined XML entities.
+	return escapeXml(value).replace(/&amp;(amp|lt|gt|quot|apos);/g, '&$1;');
 }
 
 function hasOnlyXmlEntities(value: string): boolean {
@@ -183,10 +180,6 @@ function calloutMacroName(type: string): string {
 	}
 }
 
-function parseItemBody(parser: RendererThis['parser'], item: Tokens.ListItem): string {
-	return parser.parse(item.tokens, !!item.loose);
-}
-
 export function convertMarkdown(
 	markdown: string,
 	context: ConversionContext,
@@ -213,6 +206,8 @@ export function convertMarkdown(
 	renderer.hr = function (): string {
 		return '<hr/>\n';
 	};
+	// Confluence stores completion in ac:task-status, including for loose lists.
+	renderer.checkbox = () => '';
 	renderer.list = function (this: Renderer, token: Tokens.List): string {
 		const normalTag = token.ordered ? 'ol' : 'ul';
 		let output = '';
@@ -231,7 +226,7 @@ export function convertMarkdown(
 				const tasks = segment.map((item) => {
 					const status = item.checked ? 'complete' : 'incomplete';
 					const id = ++taskId;
-					return `<ac:task><ac:task-id>${id}</ac:task-id><ac:task-status>${status}</ac:task-status><ac:task-body>${parseItemBody(this.parser, item)}</ac:task-body></ac:task>`;
+					return `<ac:task><ac:task-id>${id}</ac:task-id><ac:task-status>${status}</ac:task-status><ac:task-body>${this.parser.parse(item.tokens)}</ac:task-body></ac:task>`;
 				}).join('\n');
 				output += `<ac:task-list>${tasks}</ac:task-list>\n`;
 			} else {
@@ -242,7 +237,7 @@ export function convertMarkdown(
 					? ` start="${start}"`
 					: '';
 				const items = segment
-					.map((item) => `<li>${parseItemBody(this.parser, item)}</li>`)
+					.map((item) => `<li>${this.parser.parse(item.tokens)}</li>`)
 					.join('\n');
 				output += `<${normalTag}${startAttribute}>${items}</${normalTag}>\n`;
 			}
@@ -278,7 +273,7 @@ export function convertMarkdown(
 		return `<em>${this.parser.parseInline(token.tokens)}</em>`;
 	};
 	renderer.codespan = function (token: Tokens.Codespan): string {
-		return `<code>${markedText(token.text)}</code>`;
+		return `<code>${escapeXml(token.text)}</code>`;
 	};
 	renderer.br = function (): string {
 		return '<br/>';

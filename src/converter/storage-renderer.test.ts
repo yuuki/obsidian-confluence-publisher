@@ -98,6 +98,15 @@ describe('convertMarkdown', () => {
 		expect(result.storage).not.toMatch(/<li>\s*<p>/);
 	});
 
+	it.each(['\n', '\n\n'])('renders task status without duplicate HTML checkboxes (%j)', (separator) => {
+		const { storage } = convertMarkdown(['- [x] **done**', '- [ ] next'].join(separator), context());
+
+		expect(storage).toContain('<ac:task-status>complete</ac:task-status>');
+		expect(storage).toContain('<ac:task-status>incomplete</ac:task-status>');
+		expect(storage).toContain('<strong>done</strong>');
+		expect(storage).not.toContain('<input');
+	});
+
 	it('preserves an ordered list starting number', () => {
 		const result = convertMarkdown('3. third\n4. fourth', context());
 
@@ -164,6 +173,12 @@ describe('convertMarkdown', () => {
 		expect(result.storage).toContain('Plain &amp; &lt; &gt; &quot; &apos;');
 		expect(result.storage).toContain('<code>Code &amp; &lt; &gt;</code>');
 		expect(result.storage).not.toContain('&amp;lt;');
+	});
+
+	it('keeps entity references literal inside inline code', () => {
+		const { storage } = convertMarkdown('&lt; &amp; `&lt; &amp; <`', context());
+
+		expect(storage).toBe('<p>&lt; &amp; <code>&amp;lt; &amp;amp; &lt;</code></p>\n');
 	});
 
 	it('renders standard Markdown structures and external media', () => {
