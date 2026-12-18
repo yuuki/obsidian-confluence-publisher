@@ -14,7 +14,7 @@ The supported environment is intentionally narrow:
 
 - Obsidian desktop, where Node.js built-in modules are available.
 - Confluence Server or Data Center with REST API v1, or Confluence Cloud with REST API v2 (attachment uploads still use the v1 endpoints, which v2 does not replace).
-- A flat publication hierarchy in which every managed page is a direct child of the configured parent page.
+- A flat publication hierarchy in which pages are created as direct children of the configured parent page, except selected outgoing notes, which are created under the current note. An overwritten page keeps its own parent.
 - One committed `main.js` bundle for Obsidian and BRAT distribution.
 
 Obsidian mobile, automatic remote deletion, folder-to-page hierarchy mapping, and note transclusion are outside the current scope. Adding any of them would change core assumptions described below and requires a new design review.
@@ -65,10 +65,10 @@ Safety checks must be testable without a running Obsidian instance or Confluence
 
 The following rules are part of the safety model rather than incidental implementation details:
 
-1. A page may be updated only when both its configured location and ownership property match the selected destination and source note. The sole migration exception is an explicitly identified legacy page whose exact location is verified and whose ownership property is absent; the plugin must claim it before updating content.
+1. A page may be updated only when both its configured location and ownership property match the selected destination and source note. Two exceptions exist for a page without an ownership property: an explicitly identified legacy page whose exact location is verified, and a page that the user named and confirmed in the overwrite command. The plugin must claim either before updating content.
 2. Destination completeness, duplicate identities, publication snapshots, legacy URLs, image path resolution, and required remote identity checks complete before normal remote writes begin. Resource I/O and changes after preflight remain execution-time failures.
 3. A publication record is written to a note only after its attachments and page update succeed.
-4. Cancellation starts no new normal work. The only exception is a bounded rollback of a newly created, unowned placeholder.
+4. Cancellation starts no new normal work. The only exceptions are a bounded rollback of a newly created, unowned placeholder and a bounded release of an overwrite claim made by the same run.
 5. Markdown is parsed into typed tokens before Confluence XML is produced. User text is escaped at the rendering boundary, except for the scanner-approved raw HTML compatibility subset described below.
 6. Authentication data must not be forwarded through redirects or exposed in diagnostics.
 7. Tests, package metadata, the committed bundle, release tags, and release assets must describe the same build.
@@ -77,7 +77,7 @@ Changes that violate an invariant require an explicit replacement design, not a 
 
 ## Destination identity and publication metadata
 
-The settings contain one global Confluence base URL. Each destination has a stable generated ID in addition to its human-readable label, space key, and direct parent page ID. When publication begins, the global base URL and selected destination are combined into a destination snapshot. Notes store publication records under `confluence-publications`, keyed by destination ID. Each record includes that base URL, space, parent, page ID, and page URL.
+The settings contain one global Confluence base URL. Each destination has a stable generated ID in addition to its human-readable label, space key, and direct parent page ID. When publication begins, the global base URL and selected destination are combined into a destination snapshot. Notes store publication records under `confluence-publications`, keyed by destination ID. Each record includes that base URL, space, parent, page ID, page URL, and the last title the plugin set.
 
 ### Why this choice
 
@@ -99,6 +99,10 @@ Managed Confluence pages carry the content property `obsidian-confluence-publish
 Location and ownership are checked together. A matching title, matching page ID in destination-scoped metadata, or matching parent alone is not sufficient. Malformed ownership data is an error rather than an absent property.
 
 Legacy metadata has one deliberately narrow adoption path. If its explicit page ID resolves to the selected space and direct parent and the page has no ownership property, the plan marks that existing page to be claimed. Stage one stores the ownership property before any content update. A same-title search result is never claimed through this path because a title does not provide the explicit identity carried by legacy metadata. If storing ownership fails, publication stops without deleting the pre-existing page; rollback deletion applies only to a placeholder created by the current run.
+
+The overwrite command is the second adoption path, for pages that carry no plugin or legacy evidence. The evidence is instead the user's decision: they name exactly one page by URL or ID, see its current title and version, and confirm. Publishing repeats every check, and immediately before the content update it requires the reviewed version, location, and ownership once more. The update is sent as the successor of the reviewed version, so Confluence itself rejects an edit made after that. This relies on property and attachment writes not changing the page version; if a server did change it, the overwrite would stop rather than replace unseen content.
+
+Until the body is replaced, a failure or cancellation removes an ownership property added by the same run. Otherwise the page would stay assigned to a note that has no record of it, and a later normal publish could create a second page. Pages owned by another note or destination are refused, because two notes would otherwise overwrite each other in turn.
 
 ### Why this choice
 
@@ -135,7 +139,7 @@ Publication runs in two stages after preflight:
 1. Resolve all update targets and create required placeholder pages. A new placeholder receives its ownership property immediately.
 2. Build the complete link map, render each note, upload referenced attachments, update page content, and finally write publication frontmatter.
 
-Selected notes use their planned titles. Links to unselected but previously published notes use the title currently returned by a remotely verified owned page. This prevents a local rename from generating a link to a title that has not yet been published.
+Selected notes use their planned titles. For an existing page this is the note title only while the remote title still equals the last title the plugin set; otherwise the page was renamed in Confluence and the plan keeps the remote title. Comparing against the recorded title distinguishes a rename in Confluence from a rename of the note, which comparing the two current titles cannot do. Duplicate titles among published notes are therefore checked after remote lookup. An overwritten page also keeps its remote title, because its readers and inbound links know it by that name. Links to unselected but previously published notes use the title currently returned by a remotely verified owned page. This prevents a local rename from generating a link to a title that has not yet been published.
 
 ### Why this choice
 

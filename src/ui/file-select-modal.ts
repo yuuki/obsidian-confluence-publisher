@@ -1,170 +1,78 @@
+import { labelDialog } from './dialog';
 import { App, Modal, TFile } from 'obsidian';
+import { groupNotes, noteCount, selectedChildren } from './note-selection';
 
 const STYLES = `
-.confluence-file-select {
-  padding: 0;
+.confluence-file-select .confluence-search-input {
+	width: 100%;
+	margin-bottom: 12px;
 }
-
-.confluence-file-select h2 {
-  margin: 0 0 12px 0;
-  font-size: 1.2em;
-  font-weight: 600;
-}
-
-.confluence-search-input {
-  width: 100%;
-  padding: 8px 12px;
-  margin-bottom: 12px;
-  border: 1px solid var(--background-modifier-border);
-  border-radius: 6px;
-  background: var(--background-primary);
-  color: var(--text-normal);
-  font-size: 0.95em;
-  outline: none;
-  box-sizing: border-box;
-}
-
-.confluence-search-input:focus {
-  border-color: var(--interactive-accent);
-  box-shadow: 0 0 0 2px rgba(var(--interactive-accent-rgb), 0.2);
-}
-
 .confluence-file-list {
-  max-height: 400px;
-  overflow-y: auto;
-  margin-bottom: 12px;
-  border: 1px solid var(--background-modifier-border);
-  border-radius: 6px;
+	max-height: min(400px, 43vh);
+	overflow-y: auto;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 6px;
 }
-
-.confluence-section {
-  border-bottom: 1px solid var(--background-modifier-border);
+.confluence-section-header, .confluence-file-item, .confluence-child-pages-option {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 7px 12px;
+	font-size: var(--font-ui-small);
 }
-
-.confluence-section:last-child {
-  border-bottom: none;
-}
-
 .confluence-section-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  background: var(--background-secondary);
-  cursor: pointer;
-  user-select: none;
-  font-weight: 600;
-  font-size: 0.85em;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+	padding-block: 2px;
+	background: var(--background-secondary);
 }
-
-.confluence-section-header:hover {
-  background: var(--background-secondary-alt);
+.confluence-section-header button {
+	flex: 1;
+	display: flex;
+	justify-content: space-between;
+	padding: 0;
+	font-weight: 600;
+	background: transparent;
+	box-shadow: none;
 }
-
-.confluence-section-header input[type="checkbox"] {
-  margin: 0;
-  cursor: pointer;
-  flex-shrink: 0;
+.confluence-section-header button:hover, .confluence-file-item:hover {
+	background: var(--background-modifier-hover);
 }
-
-.confluence-section-label {
-  flex: 1;
+.confluence-file-select input[type="checkbox"] {
+	margin: 0;
+	flex-shrink: 0;
 }
-
-.confluence-section-count {
-  font-weight: 400;
-  color: var(--text-faint);
-  font-size: 0.9em;
+.confluence-file-select :focus-visible {
+	outline: 2px solid var(--interactive-accent);
+	outline-offset: 1px;
 }
-
-.confluence-section-toggle {
-  font-size: 0.8em;
-  color: var(--text-faint);
-  transition: transform 120ms ease;
-}
-
-.confluence-section-toggle.is-collapsed {
-  transform: rotate(-90deg);
-}
-
-.confluence-section-items {
-  padding: 0;
-}
-
-.confluence-section-items.is-collapsed {
-  display: none;
-}
-
 .confluence-file-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 12px 6px 20px;
-  cursor: pointer;
-  font-size: 0.9em;
-  color: var(--text-normal);
+	cursor: pointer;
+	padding-left: 20px;
 }
-
-.confluence-file-item:hover {
-  background: var(--background-secondary);
+.confluence-file-name, .confluence-file-path {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
-
-.confluence-file-item input[type="checkbox"] {
-  margin: 0;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.confluence-file-name {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.confluence-file-path {
-  color: var(--text-faint);
-  font-size: 0.85em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 200px;
-}
-
-.confluence-publish-btn {
-  width: 100%;
-  padding: 10px 16px;
-  font-size: 0.95em;
-  font-weight: 600;
-  border-radius: 6px;
-  cursor: pointer;
-}
-
-.confluence-publish-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
+.confluence-file-name { flex: 1; }
+.confluence-file-path { max-width: 45%; }
+.confluence-file-path, .confluence-section-count, .confluence-selection-status,
 .confluence-empty-state {
-  padding: 24px;
-  text-align: center;
-  color: var(--text-faint);
-  font-size: 0.9em;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
 }
-
-.confluence-child-pages-option {
-  margin: 0 0 12px;
+.confluence-empty-state { padding: 20px; text-align: center; }
+.confluence-child-pages-option { padding: 12px 0 0; }
+.confluence-child-pages-option:has(:disabled) { color: var(--text-muted); }
+.confluence-selection-footer {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-top: 16px;
 }
+.confluence-selection-status { flex: 1 1 auto; }
+.confluence-file-select [hidden] { display: none; }
 `;
-
-interface Section {
-  label: string;
-  files: TFile[];
-  collapsedByDefault: boolean;
-}
 
 export interface FileSelection {
 	files: TFile[];
@@ -173,335 +81,159 @@ export interface FileSelection {
 }
 
 export class FileSelectModal extends Modal {
-  private selectedFiles: Set<TFile> = new Set();
-  private onSubmit: (selection: FileSelection) => void;
-  private searchInput: HTMLInputElement;
-  private listContainer: HTMLElement;
-  private submitBtn: HTMLButtonElement;
-  private styleEl: HTMLStyleElement;
-  private collapsedSections: Set<string> = new Set();
-  private childPagesOption: HTMLInputElement;
-
-  constructor(app: App, onSubmit: (selection: FileSelection) => void) {
-    super(app);
-    this.onSubmit = onSubmit;
-  }
-
-  onOpen(): void {
-    const { contentEl } = this;
-    contentEl.empty();
-    contentEl.addClass('confluence-file-select');
-
-    // Inject styles
-    this.styleEl = document.createElement('style');
-    this.styleEl.textContent = STYLES;
-    document.head.appendChild(this.styleEl);
-
-    // Title
-    contentEl.createEl('h2', { text: 'Select notes to publish' });
-
-    // Search input
-    this.searchInput = contentEl.createEl('input', {
-      type: 'text',
-      placeholder: 'Search notes...',
-      cls: 'confluence-search-input',
-    });
-    this.searchInput.setAttribute('aria-label', 'Filter notes by name');
-    this.searchInput.addEventListener('input', () => this.renderList());
-
-    // File list container
-    this.listContainer = contentEl.createDiv({ cls: 'confluence-file-list' });
-    this.listContainer.setAttribute('role', 'list');
-
-    // Submit button
-    this.submitBtn = contentEl.createEl('button', {
-      text: 'Publish (0 files)',
-      cls: 'confluence-publish-btn mod-cta',
-    });
-    this.submitBtn.addEventListener('click', () => {
-      const files = Array.from(this.selectedFiles).filter(isMarkdownFile);
-      if (files.length === 0) return;
-      this.close();
-			const mainFile = this.app.workspace.getActiveFile();
-			const outgoing = this.getRelatedFiles(mainFile).outgoing;
-      this.onSubmit({
-				files,
-				mainFile: mainFile instanceof TFile ? mainFile : null,
-				outgoingChildPaths: this.childPagesOption.checked
-					? new Set(outgoing.filter((file) => this.selectedFiles.has(file)).map((file) => file.path))
-					: new Set(),
-			});
-    });
-
-    // Pre-select the active file
-    const activeFile = this.app.workspace.getActiveFile();
-    if (activeFile && isMarkdownFile(activeFile)) {
-      this.selectedFiles.add(activeFile);
-    }
-
-
-		const option = contentEl.createEl('label', { cls: 'confluence-child-pages-option' });
-		this.childPagesOption = option.createEl('input', { type: 'checkbox' });
-		option.appendText(' Publish selected outgoing links as child pages of the current note');
-
-    this.renderList();
-
-    // Focus search input after render
-    this.searchInput.focus();
-  }
-
-  /**
-   * Resolve outgoing links and backlinks for a given file using the
-   * metadataCache.resolvedLinks map.
-   */
-  private getRelatedFiles(file: TFile | null): { outgoing: TFile[]; backlinks: TFile[] } {
-    if (!file) return { outgoing: [], backlinks: [] };
-
-    // Outgoing links: entries where the active file links to other files
-    const resolved = this.app.metadataCache.resolvedLinks[file.path] || {};
-    const outgoing = Object.keys(resolved)
-      .map((path) => this.app.vault.getAbstractFileByPath(path))
-      .filter((f): f is TFile => f instanceof TFile && f.extension === 'md');
-
-    // Backlinks: other files that link to the active file
-    const backlinks: TFile[] = [];
-    const allLinks = this.app.metadataCache.resolvedLinks;
-    for (const [sourcePath, links] of Object.entries(allLinks)) {
-      if (file.path in (links as Record<string, number>)) {
-        const src = this.app.vault.getAbstractFileByPath(sourcePath);
-        if (src instanceof TFile && src.extension === 'md') {
-          backlinks.push(src);
-        }
-      }
-    }
-
-    return { outgoing, backlinks };
-  }
-
-  /**
-   * Build sections and render the full file list, respecting the current
-   * search query.
-   */
-  private renderList(): void {
-    this.listContainer.empty();
-
-    const query = this.searchInput.value.trim().toLowerCase();
-    const activeFile = this.app.workspace.getActiveFile();
-    const { outgoing, backlinks } = this.getRelatedFiles(activeFile);
-
-    // Track files already placed in earlier sections to avoid duplication
-    const shown = new Set<string>();
-
-    const sections: Section[] = [];
-
-    // 1. Current Note
-    if (activeFile && activeFile.extension === 'md') {
-      sections.push({
-        label: 'Current Note',
-        files: [activeFile],
-        collapsedByDefault: false,
-      });
-      shown.add(activeFile.path);
-    }
-
-    // 2. Outgoing Links (deduplicated against earlier sections)
-    const dedupedOutgoing = outgoing.filter((f) => {
-      if (shown.has(f.path)) return false;
-      shown.add(f.path);
-      return true;
-    });
-    if (dedupedOutgoing.length > 0) {
-      sections.push({
-        label: 'Outgoing Links',
-        files: dedupedOutgoing,
-        collapsedByDefault: false,
-      });
-    }
-
-    // 3. Backlinks (deduplicated against earlier sections)
-    const dedupedBacklinks = backlinks.filter((f) => {
-      if (shown.has(f.path)) return false;
-      shown.add(f.path);
-      return true;
-    });
-    if (dedupedBacklinks.length > 0) {
-      sections.push({
-        label: 'Backlinks',
-        files: dedupedBacklinks,
-        collapsedByDefault: false,
-      });
-    }
-
-    // Render each section, applying the search filter
-    let totalVisible = 0;
-    for (const section of sections) {
-      const filtered = query
-        ? section.files.filter(
-            (f) =>
-              f.basename.toLowerCase().includes(query) ||
-              f.path.toLowerCase().includes(query),
-          )
-        : section.files;
-
-      if (filtered.length === 0) continue;
-
-      totalVisible += filtered.length;
-      this.renderSection(this.listContainer, section.label, filtered, section.collapsedByDefault);
-    }
-
-    if (totalVisible === 0) {
-      this.listContainer.createDiv({
-        cls: 'confluence-empty-state',
-        text: query ? 'No notes match your search.' : 'No markdown notes found in vault.',
-      });
-    }
-
-    this.updateSubmitButton();
-		this.updateChildPagesOption(activeFile, outgoing);
-  }
-
-  /**
-   * Render a single collapsible section with a header checkbox for bulk
-   * selection and individual file rows.
-   */
-  private renderSection(
-    container: HTMLElement,
-    label: string,
-    files: TFile[],
-    _collapsedByDefault: boolean,
-  ): void {
-    const sectionEl = container.createDiv({ cls: 'confluence-section' });
-
-    // Determine collapsed state (use default only if user has not toggled yet)
-    const isCollapsed = this.collapsedSections.has(label);
-
-    // --- Header ---
-    const header = sectionEl.createDiv({ cls: 'confluence-section-header' });
-
-    // Bulk checkbox
-    const headerCheckbox = header.createEl('input', { type: 'checkbox' });
-    headerCheckbox.setAttribute('aria-label', `Select all in ${label}`);
-    const allSelected = files.length > 0 && files.every((f) => this.selectedFiles.has(f));
-    const someSelected = files.some((f) => this.selectedFiles.has(f));
-    headerCheckbox.checked = allSelected;
-    headerCheckbox.indeterminate = someSelected && !allSelected;
-
-    headerCheckbox.addEventListener('click', (e) => {
-      e.stopPropagation();
-    });
-
-    headerCheckbox.addEventListener('change', () => {
-      if (headerCheckbox.checked) {
-        files.forEach((f) => this.selectedFiles.add(f));
-      } else {
-        files.forEach((f) => this.selectedFiles.delete(f));
-      }
-      this.renderList();
-    });
-
-    // Label text
-    header.createSpan({ cls: 'confluence-section-label', text: label });
-
-    // Count
-    header.createSpan({
-      cls: 'confluence-section-count',
-      text: `(${files.length})`,
-    });
-
-    // Collapse toggle arrow
-    header.createSpan({
-      cls: `confluence-section-toggle ${isCollapsed ? 'is-collapsed' : ''}`,
-      text: '\u25BC',
-    });
-
-    // Click header to toggle collapse (but not when clicking the checkbox)
-    header.addEventListener('click', (e) => {
-      if ((e.target as HTMLElement).tagName === 'INPUT') return;
-      if (this.collapsedSections.has(label)) {
-        this.collapsedSections.delete(label);
-      } else {
-        this.collapsedSections.add(label);
-      }
-      this.renderList();
-    });
-
-    // --- Items container ---
-    const itemsEl = sectionEl.createDiv({
-      cls: `confluence-section-items ${isCollapsed ? 'is-collapsed' : ''}`,
-    });
-
-    for (const file of files) {
-      this.renderFileItem(itemsEl, file);
-    }
-  }
-
-  /**
-   * Render a single file row with a checkbox, file name, and path.
-   */
-  private renderFileItem(container: HTMLElement, file: TFile): void {
-    if (!isMarkdownFile(file)) return;
-    const row = container.createDiv({ cls: 'confluence-file-item' });
-    row.setAttribute('role', 'listitem');
-
-    const checkbox = row.createEl('input', { type: 'checkbox' });
-    checkbox.checked = this.selectedFiles.has(file);
-    checkbox.setAttribute('aria-label', `Select ${file.basename}`);
-
-    checkbox.addEventListener('click', (e) => {
-      e.stopPropagation();
-    });
-
-    checkbox.addEventListener('change', () => {
-      if (checkbox.checked) {
-        this.selectedFiles.add(file);
-      } else {
-        this.selectedFiles.delete(file);
-      }
-      this.renderList();
-    });
-
-    // File name (without extension)
-    row.createSpan({ cls: 'confluence-file-name', text: file.basename });
-
-    // Parent folder path for disambiguation
-    const parentPath = file.parent ? file.parent.path : '';
-    if (parentPath) {
-      row.createSpan({ cls: 'confluence-file-path', text: parentPath });
-    }
-
-    // Clicking the row toggles the checkbox
-    row.addEventListener('click', (e) => {
-      if ((e.target as HTMLElement).tagName === 'INPUT') return;
-      checkbox.checked = !checkbox.checked;
-      checkbox.dispatchEvent(new Event('change'));
-    });
-  }
-
-  /**
-   * Update the submit button label to reflect the current selection count.
-   */
-  private updateSubmitButton(): void {
-    const count = this.selectedFiles.size;
-    this.submitBtn.textContent = `Publish (${count} file${count !== 1 ? 's' : ''})`;
-    this.submitBtn.disabled = count === 0;
-  }
-
-	private updateChildPagesOption(activeFile: TFile | null, outgoing: TFile[]): void {
-		const eligible = activeFile instanceof TFile
-			&& this.selectedFiles.has(activeFile)
-			&& outgoing.some((file) => this.selectedFiles.has(file));
-		this.childPagesOption.disabled = !eligible;
-		if (!eligible) this.childPagesOption.checked = false;
+	constructor(app: App, private readonly onSubmit: (selection: FileSelection) => void) {
+		super(app);
 	}
 
-  onClose(): void {
-    this.contentEl.empty();
-    if (this.styleEl) {
-      this.styleEl.remove();
-    }
-  }
-}
+	onOpen(): void {
+		const { contentEl } = this;
+		labelDialog(this, 'Select notes to publish');
+		contentEl.addClass('confluence-file-select');
+		contentEl.createEl('style', { text: STYLES });
 
-function isMarkdownFile(file: TFile): boolean {
-  return file.extension.toLowerCase() === 'md';
+		const { current, outgoing, backlinks } = this.getNotes();
+		const mainFile = current[0] ?? null;
+		const selected = new Set(current);
+		const search = contentEl.createEl('input', {
+			type: 'search', cls: 'confluence-search-input',
+			placeholder: 'Filter current and linked notes by name or path',
+		});
+		search.setAttribute('aria-label', search.placeholder);
+		const list = contentEl.createDiv({ cls: 'confluence-file-list' });
+		const sections = [
+			this.renderSection(list, 'Current note', current, selected, refresh),
+			this.renderSection(list, 'Outgoing links', outgoing, selected, refresh),
+			this.renderSection(list, 'Backlinks', backlinks, selected, refresh),
+		];
+		const empty = list.createDiv({ cls: 'confluence-empty-state' });
+
+		const option = contentEl.createEl('label', { cls: 'confluence-child-pages-option' });
+		option.hidden = !mainFile || !outgoing.length;
+		const childPages = option.createEl('input', { type: 'checkbox' });
+		option.appendText('Publish selected outgoing links as child pages of the current note');
+		option.title = 'Select the current note and at least one outgoing link to use this option.';
+
+		const footer = contentEl.createDiv({ cls: 'confluence-selection-footer' });
+		const summary = footer.createSpan({ cls: 'confluence-selection-status' });
+		summary.setAttribute('role', 'status');
+		const clear = footer.createEl('button', { text: 'Clear filter' });
+		const submit = footer.createEl('button', { cls: 'mod-cta', text: 'Review' });
+
+		function refresh(): void {
+			const query = search.value.trim().toLowerCase();
+			const counts = sections.map(update => update(query));
+			empty.hidden = counts.some(count => count.matched > 0);
+			empty.textContent = query
+				? 'No matching notes. Clear the filter to see all linked notes.'
+				: 'Open a Markdown note to select it and its linked notes.';
+			const hidden = selected.size - counts.reduce((n, count) => n + count.visibleSelected, 0);
+			summary.textContent = `${noteCount(selected.size)} selected` + (hidden ? ` · ${hidden} hidden` : '');
+			clear.hidden = !query;
+			submit.disabled = selected.size === 0;
+			childPages.disabled = selectedChildren(mainFile, outgoing, selected).size === 0;
+			if (childPages.disabled) childPages.checked = false;
+		}
+
+		search.addEventListener('input', refresh);
+		clear.addEventListener('click', () => {
+			search.value = '';
+			refresh();
+			search.focus();
+		});
+		submit.addEventListener('click', () => {
+			if (!selected.size) return;
+			this.onSubmit({
+				files: Array.from(selected),
+				mainFile,
+				outgoingChildPaths: childPages.checked
+					? selectedChildren(mainFile, outgoing, selected) : new Set(),
+			});
+		});
+		refresh();
+		search.focus();
+	}
+
+	// Snapshot the graph once so search, selection and child placement use the same links.
+	private getNotes() {
+		const active = this.app.workspace.getActiveFile();
+		const links = this.app.metadataCache.resolvedLinks;
+		const resolve = (paths: string[]) => paths
+			.map(path => this.app.vault.getAbstractFileByPath(path))
+			.filter((file): file is TFile => file instanceof TFile);
+		return groupNotes(
+			active,
+			active ? resolve(Object.keys(links[active.path] ?? {})) : [],
+			active ? resolve(Object.keys(links).filter(path => active.path in links[path])) : [],
+		);
+	}
+
+	private renderSection(
+		list: HTMLElement, label: string, files: TFile[], selected: Set<TFile>, refresh: () => void,
+	) {
+		const section = list.createDiv();
+		const header = section.createDiv({ cls: 'confluence-section-header' });
+		const bulk = header.createEl('input', { type: 'checkbox' });
+		bulk.setAttribute('aria-label', `Select all matching notes in ${label}`);
+		const toggle = header.createEl('button', { text: label });
+		const count = toggle.createSpan({ cls: 'confluence-section-count' });
+		const items = section.createDiv();
+		let collapsed = false;
+		const rows = files.map(file => {
+			const row = items.createEl('label', { cls: 'confluence-file-item', title: file.path });
+			const checkbox = row.createEl('input', { type: 'checkbox' });
+			checkbox.setAttribute('aria-label', `Select ${file.path}`);
+			checkbox.addEventListener('change', () => {
+				if (checkbox.checked) selected.add(file);
+				else selected.delete(file);
+				refresh();
+			});
+			row.createSpan({ cls: 'confluence-file-name', text: file.basename });
+			if (file.parent && file.parent.path !== '/') {
+				row.createSpan({ cls: 'confluence-file-path', text: file.parent.path });
+			}
+			return { row, checkbox, file, path: file.path.toLowerCase() };
+		});
+		toggle.addEventListener('click', () => {
+			collapsed = !collapsed;
+			refresh();
+		});
+		bulk.addEventListener('change', () => {
+			for (const { row, file } of rows) {
+				if (row.hidden) continue;
+				if (bulk.checked) selected.add(file);
+				else selected.delete(file);
+			}
+			refresh();
+		});
+
+		// Keep controls mounted so keyboard focus and scroll position survive a change.
+		let lastQuery = '';
+		return (query: string) => {
+			const filterChanged = query !== lastQuery;
+			if (filterChanged) collapsed = false;
+			lastQuery = query;
+			let matched = 0;
+			let checked = 0;
+			for (const { row, checkbox, file, path } of rows) {
+				if (filterChanged) row.hidden = !path.includes(query);
+				if (row.hidden) continue;
+				matched++;
+				checkbox.checked = selected.has(file);
+				if (checkbox.checked) checked++;
+			}
+			section.hidden = !matched;
+			items.hidden = collapsed;
+			toggle.setAttribute('aria-expanded', String(!collapsed));
+			count.textContent = `${checked} / ${matched}  ${collapsed ? '▸' : '▾'}`;
+			bulk.checked = checked === matched && matched > 0;
+			bulk.indeterminate = checked > 0 && checked < matched;
+			// Obsidian themes use this attribute to draw the mixed-state mark.
+			bulk.dataset.indeterminate = String(bulk.indeterminate);
+			return { matched, visibleSelected: collapsed ? 0 : checked };
+		};
+	}
+
+	onClose(): void {
+		this.contentEl.empty();
+	}
 }

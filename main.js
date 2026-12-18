@@ -34,11 +34,26 @@ __export(main_exports, {
   default: () => ConfluencePublisherPlugin
 });
 module.exports = __toCommonJS(main_exports);
-var import_crypto3 = require("crypto");
-var import_obsidian6 = require("obsidian");
+var import_crypto5 = require("crypto");
+var import_obsidian8 = require("obsidian");
+
+// src/ui/dialog.ts
+var import_crypto = require("crypto");
+function labelDialog(modal, title, description) {
+  const { modalEl, titleEl } = modal;
+  titleEl.textContent = title;
+  titleEl.id || (titleEl.id = (0, import_crypto.randomUUID)());
+  modalEl.setAttribute("role", "dialog");
+  modalEl.setAttribute("aria-modal", "true");
+  modalEl.setAttribute("aria-labelledby", titleEl.id);
+  if (description) {
+    description.id || (description.id = (0, import_crypto.randomUUID)());
+    modalEl.setAttribute("aria-describedby", description.id);
+  }
+}
 
 // src/settings.ts
-var import_crypto = require("crypto");
+var import_crypto2 = require("crypto");
 var import_obsidian = require("obsidian");
 
 // src/domain/connection.ts
@@ -596,6 +611,7 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
   display() {
     const { containerEl } = this;
     containerEl.empty();
+    this.cloudIdSetting = void 0;
     containerEl.createEl("h2", { text: "Confluence Publisher Settings" });
     this.addConnectionSection(containerEl);
     this.addDestinationsSection(containerEl);
@@ -621,6 +637,7 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
           /\/+$/,
           ""
         );
+        this.updateCloudIdHint();
         await this.plugin.saveData(this.plugin.settings);
       })
     );
@@ -628,21 +645,23 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
   addDestinationsSection(containerEl) {
     containerEl.createEl("h3", { text: "Destinations" });
     containerEl.createEl("p", {
-      text: "Configure one or more publish targets. You will choose a destination each time you publish.",
+      text: "Add a destination for each space and parent page. To change where notes are published, add a new destination so existing records stay linked.",
       cls: "setting-item-description"
     });
     this.destinationsContainerEl = containerEl.createDiv();
     this.renderDestinations();
     new import_obsidian.Setting(containerEl).addButton(
       (btn) => btn.setButtonText("Add destination").setCta().onClick(async () => {
+        var _a, _b, _c;
         this.plugin.settings.destinations.push({
-          id: (0, import_crypto.randomUUID)(),
+          id: (0, import_crypto2.randomUUID)(),
           label: "",
           spaceKey: "",
           parentPageId: ""
         });
         await this.plugin.saveData(this.plugin.settings);
         this.renderDestinations();
+        (_c = (_b = (_a = this.destinationsContainerEl) == null ? void 0 : _a.lastElementChild) == null ? void 0 : _b.querySelector("input")) == null ? void 0 : _c.focus();
       })
     );
   }
@@ -650,8 +669,7 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
     if (!this.destinationsContainerEl) return;
     this.destinationsContainerEl.empty();
     const dests = this.plugin.settings.destinations;
-    for (let i = 0; i < dests.length; i++) {
-      const dest = dests[i];
+    for (const dest of dests) {
       const row = this.destinationsContainerEl.createDiv({
         cls: "confluence-destination-row"
       });
@@ -660,15 +678,14 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
       row.style.padding = "8px 12px";
       row.style.marginBottom = "8px";
       const validationEl = row.createDiv({ cls: "setting-item-description" });
+      validationEl.setAttribute("role", "status");
       const updateValidation = () => {
-        const errors = validateDestination(dest).filter(
-          (error) => error === "Space key is required." || error === "Parent page ID is required."
-        );
+        const errors = validateDestination(dest);
         validationEl.textContent = errors.join(" ");
         validationEl.style.color = errors.length > 0 ? "var(--text-error)" : "";
       };
       updateValidation();
-      new import_obsidian.Setting(row).setName("Label").addText(
+      new import_obsidian.Setting(row).setName("Label (optional)").addText(
         (text) => text.setPlaceholder("e.g. Research Space").setValue(dest.label).onChange(async (value) => {
           dest.label = value.trim();
           await this.plugin.saveData(this.plugin.settings);
@@ -681,7 +698,7 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
           await this.plugin.saveData(this.plugin.settings);
         })
       );
-      new import_obsidian.Setting(row).setName("Parent page ID").addText(
+      new import_obsidian.Setting(row).setName("Parent page ID").setDesc(this.plugin.settings.deployment === "cloud" ? "In /spaces/TEAM/pages/12345/\u2026, the space key is TEAM and the parent ID is 12345." : "Open the parent page and look for the number after pageId= in its URL.").addText(
         (text) => text.setPlaceholder("12345").setValue(dest.parentPageId).onChange(async (value) => {
           dest.parentPageId = value.trim();
           updateValidation();
@@ -689,10 +706,19 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
         })
       );
       new import_obsidian.Setting(row).addButton(
-        (btn) => btn.setButtonText("Delete").setWarning().onClick(async () => {
-          this.plugin.settings.destinations.splice(i, 1);
-          await this.plugin.saveData(this.plugin.settings);
-          this.renderDestinations();
+        (btn) => btn.setButtonText("Remove destination").onClick(() => {
+          new RemoveDestinationModal(this.app, dest, async () => {
+            const index = dests.indexOf(dest);
+            if (index < 0) return;
+            dests.splice(index, 1);
+            try {
+              await this.plugin.saveData(this.plugin.settings);
+            } catch (e) {
+              dests.splice(index, 0, dest);
+              new import_obsidian.Notice("Could not save settings. The destination was kept.");
+            }
+            this.renderDestinations();
+          }).open();
         })
       );
     }
@@ -748,6 +774,7 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
     }
   }
   renderCloudAuthFields(containerEl) {
+    this.cloudIdSetting = void 0;
     containerEl.empty();
     new import_obsidian.Setting(containerEl).setName("API token type").setDesc("Scoped tokens are sent through the Atlassian API gateway (api.atlassian.com) and need the Cloud ID.").addDropdown(
       (dropdown) => dropdown.addOption("classic", "API token (classic)").addOption("scoped", "API token with scopes").setValue(this.plugin.settings.cloudTokenType).onChange(async (value) => {
@@ -772,20 +799,24 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
     });
     if (this.plugin.settings.cloudTokenType === "scoped") this.renderCloudIdField(containerEl);
   }
+  updateCloudIdHint() {
+    var _a;
+    const settings = this.plugin.settings;
+    const mismatch = settings.cloudId !== "" && settings.cloudIdSite !== cloudSiteOrigin(settings);
+    (_a = this.cloudIdSetting) == null ? void 0 : _a.setDesc(mismatch ? `This Cloud ID was set for ${settings.cloudIdSite || "another site"}. Press Detect or re-enter it for the URL above.` : "Identifies your site on the API gateway. Detect reads it from the site URL above.");
+  }
   renderCloudIdField(containerEl) {
     const settings = this.plugin.settings;
-    const boundToOtherSite = settings.cloudId !== "" && settings.cloudIdSite !== cloudSiteOrigin(settings);
-    new import_obsidian.Setting(containerEl).setName("Cloud ID").setDesc(
-      boundToOtherSite ? `This Cloud ID was set for ${settings.cloudIdSite || "another site"}. Press Detect or re-enter it for the URL above.` : 'Identifies your site on the API gateway. "Detect" reads it from the site URL above.'
-    ).addText((text) => {
+    this.cloudIdSetting = new import_obsidian.Setting(containerEl).setName("Cloud ID").addText((text) => {
       text.setPlaceholder("xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx").setValue(settings.cloudId).onChange(async (value) => {
         settings.cloudId = value.trim();
         settings.cloudIdSite = settings.cloudId === "" ? "" : cloudSiteOrigin(settings);
+        this.updateCloudIdHint();
         await this.plugin.saveData(settings);
       });
     }).addButton(
       (button) => button.setButtonText("Detect").onClick(async () => {
-        button.setDisabled(true);
+        button.setDisabled(true).setButtonText("Detecting\u2026");
         try {
           const site = siteBaseUrl(settings);
           const origin = new URL(site).origin;
@@ -803,10 +834,11 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
         } catch (error) {
           new import_obsidian.Notice(`Unable to detect the Cloud ID: ${error instanceof Error ? error.message : String(error)}`);
         } finally {
-          button.setDisabled(false);
+          button.setDisabled(false).setButtonText("Detect");
         }
       })
     );
+    this.updateCloudIdHint();
   }
   addPublishingSection(containerEl) {
     containerEl.createEl("h3", { text: "Publishing" });
@@ -819,7 +851,7 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
       })
     );
     new import_obsidian.Setting(containerEl).setName("Title source").setDesc(
-      'Determine the Confluence page title from frontmatter "title" field or the filename'
+      'Determine the Confluence page title from frontmatter "title" field or the filename. A title changed in Confluence is kept.'
     ).addDropdown(
       (dropdown) => dropdown.addOption("frontmatter", 'Frontmatter "title" field').addOption("filename", "Note filename").setValue(this.plugin.settings.titleSource).onChange(async (value) => {
         this.plugin.settings.titleSource = value;
@@ -828,404 +860,585 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
     );
   }
 };
+var RemoveDestinationModal = class extends import_obsidian.Modal {
+  constructor(app, destination, onConfirm) {
+    super(app);
+    this.destination = destination;
+    this.onConfirm = onConfirm;
+  }
+  onOpen() {
+    const { label, spaceKey, parentPageId } = this.destination;
+    this.contentEl.style.overflowWrap = "anywhere";
+    this.contentEl.createEl("strong", { text: label || spaceKey || "Unnamed destination" });
+    this.contentEl.createDiv({
+      text: `Space: ${spaceKey || "Not set"} \xB7 Parent page ID: ${parentPageId || "Not set"}`,
+      cls: "setting-item-description"
+    });
+    const warning = this.contentEl.createEl("p", {
+      text: "Confluence pages and note metadata will be kept. Adding this destination again creates a new ID, so existing publications will no longer be linked to it."
+    });
+    labelDialog(this, "Remove destination?", warning);
+    const buttons = this.contentEl.createDiv({ cls: "modal-button-container" });
+    const cancel = buttons.createEl("button", { text: "Cancel" });
+    cancel.addEventListener("click", () => this.close());
+    const remove = buttons.createEl("button", { text: "Remove destination", cls: "mod-warning" });
+    remove.addEventListener("click", () => {
+      this.close();
+      void this.onConfirm();
+    }, { once: true });
+    cancel.focus();
+  }
+};
+
+// src/domain/publication.ts
+var PAGE_OWNERSHIP_PROPERTY = "obsidian-confluence-publisher";
+function publicationTitle(note, page) {
+  var _a;
+  const lastTitle = ((_a = note.publication) == null ? void 0 : _a.pageId) === page.id ? note.publication.pageTitle : void 0;
+  return page.title === lastTitle ? note.title : page.title;
+}
+function normalizeBaseUrl(value) {
+  return value.trim().replace(/\/+$/, "");
+}
+function destinationSnapshot(baseUrl, destination) {
+  return {
+    destinationId: destination.id,
+    baseUrl: normalizeBaseUrl(baseUrl),
+    spaceKey: destination.spaceKey.trim(),
+    parentPageId: destination.parentPageId.trim()
+  };
+}
+function isSamePublicationDestination(record, destination) {
+  var _a;
+  return record.destinationId === destination.destinationId && normalizeBaseUrl(record.baseUrl) === normalizeBaseUrl(destination.baseUrl) && record.spaceKey === destination.spaceKey && ((_a = record.destinationParentPageId) != null ? _a : record.parentPageId) === destination.parentPageId;
+}
+
+// src/domain/publication-planner.ts
+async function buildPublicationPlan(input) {
+  var _a;
+  const { snapshot, issues: localIssues } = validatePublicationPlanInput(input.baseUrl, input.destination, input.notes);
+  const parentPageId = (_a = input.parentPageId) != null ? _a : snapshot.parentPageId;
+  if (localIssues.length > 0) return { ok: false, issues: localIssues };
+  const pages = [];
+  const remoteIssues = [];
+  for (const note of input.notes) {
+    input.signal.throwIfAborted();
+    const resolution = await resolveNote(snapshot, parentPageId, note, input.repository, input.signal);
+    if ("issue" in resolution) remoteIssues.push(resolution.issue);
+    else pages.push(resolution.page);
+  }
+  remoteIssues.push(...duplicateTitles(pages));
+  return remoteIssues.length > 0 ? { ok: false, issues: remoteIssues } : { ok: true, snapshot, pages };
+}
+function validatePublicationPlanInput(baseUrl, destination, notes) {
+  const snapshot = destinationSnapshot(baseUrl, destination);
+  return { snapshot, issues: validateLocalInput(snapshot, notes) };
+}
+function validateLocalInput(snapshot, notes) {
+  var _a;
+  const issues = [];
+  if (snapshot.spaceKey === "" || snapshot.parentPageId === "") {
+    issues.push({
+      code: "invalid-destination",
+      path: null,
+      message: "Please enter the destination space key and parent page ID."
+    });
+  }
+  issues.push(...duplicateTitles(notes.filter((note) => savedPageId(note) === null).map((note) => ({ note, title: note.title }))));
+  issues.push(...collectDuplicates(
+    notes,
+    (note) => {
+      var _a2;
+      return (_a2 = savedPageId(note)) != null ? _a2 : "";
+    },
+    "duplicate-page-id",
+    "Duplicate Confluence page ID"
+  ));
+  for (const note of notes) {
+    for (const image of note.images) {
+      if (image.resolvedPath === null) {
+        issues.push({
+          code: "unresolved-image",
+          path: note.path,
+          message: `Unable to resolve image "${image.sourcePath}". Check the linked file.`
+        });
+      }
+    }
+    if (note.publication !== null && !isSamePublicationDestination(note.publication, snapshot)) {
+      issues.push({
+        code: "destination-mismatch",
+        path: note.path,
+        message: "The saved publication destination does not match the selected destination."
+      });
+    }
+    const legacyPageUrl = (_a = note.legacyPublication) == null ? void 0 : _a.pageUrl;
+    if (legacyPageUrl !== null && legacyPageUrl !== void 0 && !isUrlWithinBase(legacyPageUrl, snapshot.baseUrl)) {
+      issues.push({
+        code: "destination-mismatch",
+        path: note.path,
+        message: "The legacy Confluence URL does not match the selected base URL."
+      });
+    }
+  }
+  return issues;
+}
+function savedPageId(note) {
+  var _a, _b, _c, _d;
+  return (_d = (_c = (_a = note.publication) == null ? void 0 : _a.pageId) != null ? _c : (_b = note.legacyPublication) == null ? void 0 : _b.pageId) != null ? _d : null;
+}
+function duplicateTitles(pages) {
+  const titles = new Map(pages.map(({ note, title }) => [note, title.trim()]));
+  return collectDuplicates(
+    [...titles.keys()],
+    (note) => {
+      var _a;
+      return (_a = titles.get(note)) != null ? _a : "";
+    },
+    "duplicate-title",
+    "Duplicate publication title"
+  );
+}
+function collectDuplicates(notes, valueOf, code, description) {
+  const groups = /* @__PURE__ */ new Map();
+  for (const note of notes) {
+    const value = valueOf(note);
+    if (value === "") continue;
+    const group = groups.get(value);
+    if (group === void 0) groups.set(value, [note]);
+    else group.push(note);
+  }
+  const issues = [];
+  for (const [value, group] of groups) {
+    if (group.length < 2) continue;
+    const paths = group.map((note) => note.path).join(", ");
+    for (const note of group) {
+      issues.push({
+        code,
+        path: note.path,
+        message: `${description} "${value}" is duplicated: ${paths}`
+      });
+    }
+  }
+  return issues;
+}
+function isUrlWithinBase(pageUrl2, baseUrl) {
+  try {
+    const page = new URL(pageUrl2);
+    const base = new URL(baseUrl);
+    if (page.origin !== base.origin) return false;
+    const basePath = base.pathname.replace(/\/+$/, "");
+    return page.pathname === basePath || page.pathname.startsWith(`${basePath}/`);
+  } catch (e) {
+    return false;
+  }
+}
+async function resolveNote(snapshot, parentPageId, note, repository, signal) {
+  const isLegacy = note.publication === null && note.legacyPublication !== null;
+  const savedId = savedPageId(note);
+  if (savedId !== null) {
+    const savedPage = await repository.getPage(savedId, signal);
+    signal.throwIfAborted();
+    if (savedPage !== null) return resolveSavedPage(snapshot, parentPageId, note, savedPage, isLegacy);
+  }
+  signal.throwIfAborted();
+  const candidates = await repository.findPagesByTitle(snapshot.spaceKey, note.title, signal);
+  signal.throwIfAborted();
+  if (candidates.length === 0) {
+    return {
+      page: {
+        note,
+        title: note.title,
+        ...parentPageId === snapshot.parentPageId ? {} : { parentPageId },
+        pageId: null,
+        operation: "create",
+        migrateLegacy: isLegacy,
+        claimOwnership: false
+      }
+    };
+  }
+  const candidate = candidates[0];
+  if (candidates.length !== 1 || !isExactOwnedPage(candidate, snapshot, parentPageId, note.path)) {
+    return {
+      issue: {
+        code: "ambiguous-page",
+        path: note.path,
+        message: `Unable to safely identify a unique existing page for title "${note.title}". Verify the destination and ownership information. To replace a page that this plugin did not create, use "Overwrite existing Confluence page with current note".`
+      }
+    };
+  }
+  return {
+    page: {
+      note,
+      title: publicationTitle(note, candidate),
+      ...parentPageId === snapshot.parentPageId ? {} : { parentPageId },
+      pageId: candidate.id,
+      operation: "update",
+      migrateLegacy: isLegacy,
+      claimOwnership: false
+    }
+  };
+}
+function resolveSavedPage(snapshot, parentPageId, note, page, isLegacy) {
+  const exactLocation = page.spaceKey === snapshot.spaceKey && page.parentPageId === parentPageId;
+  const exactOwnership = isExpectedOwnership(page.ownership, snapshot.destinationId, note.path);
+  const acceptableLegacyOwnership = isLegacy && page.ownership === null;
+  if (!exactLocation || !exactOwnership && !acceptableLegacyOwnership) {
+    return {
+      issue: {
+        code: "destination-mismatch",
+        path: note.path,
+        message: `Saved page ID "${page.id}" does not match the destination or ownership information.`
+      }
+    };
+  }
+  return {
+    page: {
+      note,
+      title: publicationTitle(note, page),
+      ...parentPageId === snapshot.parentPageId ? {} : { parentPageId },
+      pageId: page.id,
+      operation: "update",
+      migrateLegacy: isLegacy,
+      claimOwnership: acceptableLegacyOwnership
+    }
+  };
+}
+function isExactOwnedPage(page, snapshot, parentPageId, sourcePath) {
+  return page.spaceKey === snapshot.spaceKey && page.parentPageId === parentPageId && isExpectedOwnership(page.ownership, snapshot.destinationId, sourcePath);
+}
+function isExpectedOwnership(ownership, destinationId, sourcePath) {
+  return (ownership == null ? void 0 : ownership.schemaVersion) === 1 && ownership.destinationId === destinationId && ownership.sourcePath === sourcePath;
+}
+
+// src/domain/overwrite-target.ts
+function parsePageReference(input, siteUrl) {
+  var _a, _b;
+  const value = input.trim();
+  if (/^\d+$/.test(value)) return { pageId: value };
+  let url;
+  try {
+    url = new URL(value);
+  } catch (e) {
+    throw new Error("Enter a Confluence page URL or a numeric page ID.");
+  }
+  if (!isUrlWithinBase(value, siteUrl)) {
+    throw new Error(`The page URL must belong to ${siteUrl}.`);
+  }
+  const path = url.pathname.slice(new URL(siteUrl).pathname.replace(/\/+$/, "").length);
+  const pageId = (_b = url.searchParams.get("pageId")) != null ? _b : (_a = /^\/spaces\/[^/]+\/pages\/(?:edit(?:-v2)?\/)?(\d+)(?:\/|$)/.exec(path)) == null ? void 0 : _a[1];
+  if (pageId && /^\d+$/.test(pageId)) return { pageId };
+  const display = /^\/display\/([^/]+)\/([^/]+)\/?$/.exec(path);
+  const spaceKey = display ? decodeSegment(display[1]) : url.searchParams.get("spaceKey");
+  const title = display ? decodeSegment(display[2]) : url.searchParams.get("title");
+  if (spaceKey && title) return { spaceKey, title };
+  throw new Error("No page ID was found in the URL. Enter the numeric page ID instead.");
+}
+async function planOverwrite(input) {
+  var _a, _b, _c;
+  const { note, repository, signal } = input;
+  const { snapshot, issues } = validatePublicationPlanInput(input.baseUrl, input.destination, [note]);
+  if (issues.length > 0) throw new Error(issues.map((issue) => issue.message).join("\n"));
+  const page = await findTarget(input.reference, snapshot.spaceKey, repository, signal);
+  signal.throwIfAborted();
+  if (page.spaceKey !== snapshot.spaceKey) {
+    throw new Error(
+      `Page "${page.title}" is in space ${page.spaceKey || "(unknown)"}, but the destination uses ${snapshot.spaceKey}. Choose or add a destination for that space.`
+    );
+  }
+  if (page.parentPageId === null) {
+    throw new Error(`Page "${page.title}" has no parent page. Space home pages and other top-level pages cannot be overwritten.`);
+  }
+  const { ownership } = page;
+  if (ownership !== null && (ownership.destinationId !== snapshot.destinationId || ownership.sourcePath !== note.path)) {
+    throw new Error(`Page "${page.title}" is already managed by the note "${ownership.sourcePath}".`);
+  }
+  if (input.expectedVersion !== void 0 && page.version !== input.expectedVersion) {
+    throw new Error(`Page "${page.title}" was edited after you reviewed it. Review the page again.`);
+  }
+  const savedPageId2 = (_c = (_a = note.publication) == null ? void 0 : _a.pageId) != null ? _c : (_b = note.legacyPublication) == null ? void 0 : _b.pageId;
+  if (savedPageId2 !== void 0 && savedPageId2 !== page.id && await repository.getPage(savedPageId2, signal) !== null) {
+    throw new Error(`This note is already published to page ${savedPageId2} at this destination. Overwriting another page would leave that page unmanaged.`);
+  }
+  signal.throwIfAborted();
+  const planned = {
+    note,
+    title: page.title,
+    ...page.parentPageId === snapshot.parentPageId ? {} : { parentPageId: page.parentPageId },
+    pageId: page.id,
+    operation: "update",
+    migrateLegacy: note.publication === null && note.legacyPublication !== null,
+    claimOwnership: ownership === null
+  };
+  return { page, plan: { ok: true, snapshot, pages: [planned] } };
+}
+async function findTarget(reference, destinationSpaceKey, repository, signal) {
+  if ("pageId" in reference) {
+    const page = await repository.getPage(reference.pageId, signal);
+    if (page === null) {
+      throw new Error(`Page ${reference.pageId} was not found or is not visible to this account.`);
+    }
+    return page;
+  }
+  if (reference.spaceKey !== destinationSpaceKey) {
+    throw new Error(
+      `The page URL is in space ${reference.spaceKey}, but the destination uses ${destinationSpaceKey}. Choose or add a destination for that space.`
+    );
+  }
+  const pages = await repository.findPagesByTitle(reference.spaceKey, reference.title, signal);
+  if (pages.length !== 1) {
+    throw new Error(`Unable to find a unique page titled "${reference.title}". Enter the numeric page ID instead.`);
+  }
+  return pages[0];
+}
+function decodeSegment(value) {
+  try {
+    return decodeURIComponent(value.replace(/\+/g, " "));
+  } catch (e) {
+    return "";
+  }
+}
 
 // src/ui/file-select-modal.ts
 var import_obsidian2 = require("obsidian");
+
+// src/ui/note-selection.ts
+function groupNotes(current, outgoing, backlinks) {
+  const seen = /* @__PURE__ */ new Set();
+  function unique(files) {
+    return files.filter((file) => {
+      if (file.extension.toLowerCase() !== "md" || seen.has(file.path)) return false;
+      seen.add(file.path);
+      return true;
+    });
+  }
+  return {
+    current: unique(current ? [current] : []),
+    outgoing: unique(outgoing),
+    backlinks: unique(backlinks)
+  };
+}
+function selectedChildren(current, outgoing, selected) {
+  if (!current || !selected.has(current)) return /* @__PURE__ */ new Set();
+  return new Set(outgoing.filter((file) => selected.has(file)).map((file) => file.path));
+}
+function noteCount(count) {
+  return `${count} note${count === 1 ? "" : "s"}`;
+}
+
+// src/ui/file-select-modal.ts
 var STYLES = `
-.confluence-file-select {
-  padding: 0;
+.confluence-file-select .confluence-search-input {
+	width: 100%;
+	margin-bottom: 12px;
 }
-
-.confluence-file-select h2 {
-  margin: 0 0 12px 0;
-  font-size: 1.2em;
-  font-weight: 600;
-}
-
-.confluence-search-input {
-  width: 100%;
-  padding: 8px 12px;
-  margin-bottom: 12px;
-  border: 1px solid var(--background-modifier-border);
-  border-radius: 6px;
-  background: var(--background-primary);
-  color: var(--text-normal);
-  font-size: 0.95em;
-  outline: none;
-  box-sizing: border-box;
-}
-
-.confluence-search-input:focus {
-  border-color: var(--interactive-accent);
-  box-shadow: 0 0 0 2px rgba(var(--interactive-accent-rgb), 0.2);
-}
-
 .confluence-file-list {
-  max-height: 400px;
-  overflow-y: auto;
-  margin-bottom: 12px;
-  border: 1px solid var(--background-modifier-border);
-  border-radius: 6px;
+	max-height: min(400px, 43vh);
+	overflow-y: auto;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 6px;
 }
-
-.confluence-section {
-  border-bottom: 1px solid var(--background-modifier-border);
+.confluence-section-header, .confluence-file-item, .confluence-child-pages-option {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 7px 12px;
+	font-size: var(--font-ui-small);
 }
-
-.confluence-section:last-child {
-  border-bottom: none;
-}
-
 .confluence-section-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  background: var(--background-secondary);
-  cursor: pointer;
-  user-select: none;
-  font-weight: 600;
-  font-size: 0.85em;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+	padding-block: 2px;
+	background: var(--background-secondary);
 }
-
-.confluence-section-header:hover {
-  background: var(--background-secondary-alt);
+.confluence-section-header button {
+	flex: 1;
+	display: flex;
+	justify-content: space-between;
+	padding: 0;
+	font-weight: 600;
+	background: transparent;
+	box-shadow: none;
 }
-
-.confluence-section-header input[type="checkbox"] {
-  margin: 0;
-  cursor: pointer;
-  flex-shrink: 0;
+.confluence-section-header button:hover, .confluence-file-item:hover {
+	background: var(--background-modifier-hover);
 }
-
-.confluence-section-label {
-  flex: 1;
+.confluence-file-select input[type="checkbox"] {
+	margin: 0;
+	flex-shrink: 0;
 }
-
-.confluence-section-count {
-  font-weight: 400;
-  color: var(--text-faint);
-  font-size: 0.9em;
+.confluence-file-select :focus-visible {
+	outline: 2px solid var(--interactive-accent);
+	outline-offset: 1px;
 }
-
-.confluence-section-toggle {
-  font-size: 0.8em;
-  color: var(--text-faint);
-  transition: transform 120ms ease;
-}
-
-.confluence-section-toggle.is-collapsed {
-  transform: rotate(-90deg);
-}
-
-.confluence-section-items {
-  padding: 0;
-}
-
-.confluence-section-items.is-collapsed {
-  display: none;
-}
-
 .confluence-file-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 12px 6px 20px;
-  cursor: pointer;
-  font-size: 0.9em;
-  color: var(--text-normal);
+	cursor: pointer;
+	padding-left: 20px;
 }
-
-.confluence-file-item:hover {
-  background: var(--background-secondary);
+.confluence-file-name, .confluence-file-path {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
-
-.confluence-file-item input[type="checkbox"] {
-  margin: 0;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.confluence-file-name {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.confluence-file-path {
-  color: var(--text-faint);
-  font-size: 0.85em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 200px;
-}
-
-.confluence-publish-btn {
-  width: 100%;
-  padding: 10px 16px;
-  font-size: 0.95em;
-  font-weight: 600;
-  border-radius: 6px;
-  cursor: pointer;
-}
-
-.confluence-publish-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
+.confluence-file-name { flex: 1; }
+.confluence-file-path { max-width: 45%; }
+.confluence-file-path, .confluence-section-count, .confluence-selection-status,
 .confluence-empty-state {
-  padding: 24px;
-  text-align: center;
-  color: var(--text-faint);
-  font-size: 0.9em;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
 }
-
-.confluence-child-pages-option {
-  margin: 0 0 12px;
+.confluence-empty-state { padding: 20px; text-align: center; }
+.confluence-child-pages-option { padding: 12px 0 0; }
+.confluence-child-pages-option:has(:disabled) { color: var(--text-muted); }
+.confluence-selection-footer {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-top: 16px;
 }
+.confluence-selection-status { flex: 1 1 auto; }
+.confluence-file-select [hidden] { display: none; }
 `;
 var FileSelectModal = class extends import_obsidian2.Modal {
   constructor(app, onSubmit) {
     super(app);
-    this.selectedFiles = /* @__PURE__ */ new Set();
-    this.collapsedSections = /* @__PURE__ */ new Set();
     this.onSubmit = onSubmit;
   }
   onOpen() {
+    var _a;
     const { contentEl } = this;
-    contentEl.empty();
+    labelDialog(this, "Select notes to publish");
     contentEl.addClass("confluence-file-select");
-    this.styleEl = document.createElement("style");
-    this.styleEl.textContent = STYLES;
-    document.head.appendChild(this.styleEl);
-    contentEl.createEl("h2", { text: "Select notes to publish" });
-    this.searchInput = contentEl.createEl("input", {
-      type: "text",
-      placeholder: "Search notes...",
-      cls: "confluence-search-input"
+    contentEl.createEl("style", { text: STYLES });
+    const { current, outgoing, backlinks } = this.getNotes();
+    const mainFile = (_a = current[0]) != null ? _a : null;
+    const selected = new Set(current);
+    const search = contentEl.createEl("input", {
+      type: "search",
+      cls: "confluence-search-input",
+      placeholder: "Filter current and linked notes by name or path"
     });
-    this.searchInput.setAttribute("aria-label", "Filter notes by name");
-    this.searchInput.addEventListener("input", () => this.renderList());
-    this.listContainer = contentEl.createDiv({ cls: "confluence-file-list" });
-    this.listContainer.setAttribute("role", "list");
-    this.submitBtn = contentEl.createEl("button", {
-      text: "Publish (0 files)",
-      cls: "confluence-publish-btn mod-cta"
-    });
-    this.submitBtn.addEventListener("click", () => {
-      const files = Array.from(this.selectedFiles).filter(isMarkdownFile);
-      if (files.length === 0) return;
-      this.close();
-      const mainFile = this.app.workspace.getActiveFile();
-      const outgoing = this.getRelatedFiles(mainFile).outgoing;
-      this.onSubmit({
-        files,
-        mainFile: mainFile instanceof import_obsidian2.TFile ? mainFile : null,
-        outgoingChildPaths: this.childPagesOption.checked ? new Set(outgoing.filter((file) => this.selectedFiles.has(file)).map((file) => file.path)) : /* @__PURE__ */ new Set()
-      });
-    });
-    const activeFile = this.app.workspace.getActiveFile();
-    if (activeFile && isMarkdownFile(activeFile)) {
-      this.selectedFiles.add(activeFile);
-    }
+    search.setAttribute("aria-label", search.placeholder);
+    const list2 = contentEl.createDiv({ cls: "confluence-file-list" });
+    const sections = [
+      this.renderSection(list2, "Current note", current, selected, refresh),
+      this.renderSection(list2, "Outgoing links", outgoing, selected, refresh),
+      this.renderSection(list2, "Backlinks", backlinks, selected, refresh)
+    ];
+    const empty = list2.createDiv({ cls: "confluence-empty-state" });
     const option = contentEl.createEl("label", { cls: "confluence-child-pages-option" });
-    this.childPagesOption = option.createEl("input", { type: "checkbox" });
-    option.appendText(" Publish selected outgoing links as child pages of the current note");
-    this.renderList();
-    this.searchInput.focus();
-  }
-  /**
-   * Resolve outgoing links and backlinks for a given file using the
-   * metadataCache.resolvedLinks map.
-   */
-  getRelatedFiles(file) {
-    if (!file) return { outgoing: [], backlinks: [] };
-    const resolved = this.app.metadataCache.resolvedLinks[file.path] || {};
-    const outgoing = Object.keys(resolved).map((path) => this.app.vault.getAbstractFileByPath(path)).filter((f) => f instanceof import_obsidian2.TFile && f.extension === "md");
-    const backlinks = [];
-    const allLinks = this.app.metadataCache.resolvedLinks;
-    for (const [sourcePath, links] of Object.entries(allLinks)) {
-      if (file.path in links) {
-        const src = this.app.vault.getAbstractFileByPath(sourcePath);
-        if (src instanceof import_obsidian2.TFile && src.extension === "md") {
-          backlinks.push(src);
-        }
-      }
+    option.hidden = !mainFile || !outgoing.length;
+    const childPages = option.createEl("input", { type: "checkbox" });
+    option.appendText("Publish selected outgoing links as child pages of the current note");
+    option.title = "Select the current note and at least one outgoing link to use this option.";
+    const footer = contentEl.createDiv({ cls: "confluence-selection-footer" });
+    const summary = footer.createSpan({ cls: "confluence-selection-status" });
+    summary.setAttribute("role", "status");
+    const clear = footer.createEl("button", { text: "Clear filter" });
+    const submit = footer.createEl("button", { cls: "mod-cta", text: "Review" });
+    function refresh() {
+      const query = search.value.trim().toLowerCase();
+      const counts = sections.map((update) => update(query));
+      empty.hidden = counts.some((count) => count.matched > 0);
+      empty.textContent = query ? "No matching notes. Clear the filter to see all linked notes." : "Open a Markdown note to select it and its linked notes.";
+      const hidden = selected.size - counts.reduce((n, count) => n + count.visibleSelected, 0);
+      summary.textContent = `${noteCount(selected.size)} selected` + (hidden ? ` \xB7 ${hidden} hidden` : "");
+      clear.hidden = !query;
+      submit.disabled = selected.size === 0;
+      childPages.disabled = selectedChildren(mainFile, outgoing, selected).size === 0;
+      if (childPages.disabled) childPages.checked = false;
     }
-    return { outgoing, backlinks };
-  }
-  /**
-   * Build sections and render the full file list, respecting the current
-   * search query.
-   */
-  renderList() {
-    this.listContainer.empty();
-    const query = this.searchInput.value.trim().toLowerCase();
-    const activeFile = this.app.workspace.getActiveFile();
-    const { outgoing, backlinks } = this.getRelatedFiles(activeFile);
-    const shown = /* @__PURE__ */ new Set();
-    const sections = [];
-    if (activeFile && activeFile.extension === "md") {
-      sections.push({
-        label: "Current Note",
-        files: [activeFile],
-        collapsedByDefault: false
+    search.addEventListener("input", refresh);
+    clear.addEventListener("click", () => {
+      search.value = "";
+      refresh();
+      search.focus();
+    });
+    submit.addEventListener("click", () => {
+      if (!selected.size) return;
+      this.onSubmit({
+        files: Array.from(selected),
+        mainFile,
+        outgoingChildPaths: childPages.checked ? selectedChildren(mainFile, outgoing, selected) : /* @__PURE__ */ new Set()
       });
-      shown.add(activeFile.path);
-    }
-    const dedupedOutgoing = outgoing.filter((f) => {
-      if (shown.has(f.path)) return false;
-      shown.add(f.path);
-      return true;
     });
-    if (dedupedOutgoing.length > 0) {
-      sections.push({
-        label: "Outgoing Links",
-        files: dedupedOutgoing,
-        collapsedByDefault: false
+    refresh();
+    search.focus();
+  }
+  // Snapshot the graph once so search, selection and child placement use the same links.
+  getNotes() {
+    var _a;
+    const active = this.app.workspace.getActiveFile();
+    const links = this.app.metadataCache.resolvedLinks;
+    const resolve = (paths) => paths.map((path) => this.app.vault.getAbstractFileByPath(path)).filter((file) => file instanceof import_obsidian2.TFile);
+    return groupNotes(
+      active,
+      active ? resolve(Object.keys((_a = links[active.path]) != null ? _a : {})) : [],
+      active ? resolve(Object.keys(links).filter((path) => active.path in links[path])) : []
+    );
+  }
+  renderSection(list2, label, files, selected, refresh) {
+    const section = list2.createDiv();
+    const header = section.createDiv({ cls: "confluence-section-header" });
+    const bulk = header.createEl("input", { type: "checkbox" });
+    bulk.setAttribute("aria-label", `Select all matching notes in ${label}`);
+    const toggle = header.createEl("button", { text: label });
+    const count = toggle.createSpan({ cls: "confluence-section-count" });
+    const items = section.createDiv();
+    let collapsed = false;
+    const rows = files.map((file) => {
+      const row = items.createEl("label", { cls: "confluence-file-item", title: file.path });
+      const checkbox = row.createEl("input", { type: "checkbox" });
+      checkbox.setAttribute("aria-label", `Select ${file.path}`);
+      checkbox.addEventListener("change", () => {
+        if (checkbox.checked) selected.add(file);
+        else selected.delete(file);
+        refresh();
       });
-    }
-    const dedupedBacklinks = backlinks.filter((f) => {
-      if (shown.has(f.path)) return false;
-      shown.add(f.path);
-      return true;
-    });
-    if (dedupedBacklinks.length > 0) {
-      sections.push({
-        label: "Backlinks",
-        files: dedupedBacklinks,
-        collapsedByDefault: false
-      });
-    }
-    let totalVisible = 0;
-    for (const section of sections) {
-      const filtered = query ? section.files.filter(
-        (f) => f.basename.toLowerCase().includes(query) || f.path.toLowerCase().includes(query)
-      ) : section.files;
-      if (filtered.length === 0) continue;
-      totalVisible += filtered.length;
-      this.renderSection(this.listContainer, section.label, filtered, section.collapsedByDefault);
-    }
-    if (totalVisible === 0) {
-      this.listContainer.createDiv({
-        cls: "confluence-empty-state",
-        text: query ? "No notes match your search." : "No markdown notes found in vault."
-      });
-    }
-    this.updateSubmitButton();
-    this.updateChildPagesOption(activeFile, outgoing);
-  }
-  /**
-   * Render a single collapsible section with a header checkbox for bulk
-   * selection and individual file rows.
-   */
-  renderSection(container, label, files, _collapsedByDefault) {
-    const sectionEl = container.createDiv({ cls: "confluence-section" });
-    const isCollapsed = this.collapsedSections.has(label);
-    const header = sectionEl.createDiv({ cls: "confluence-section-header" });
-    const headerCheckbox = header.createEl("input", { type: "checkbox" });
-    headerCheckbox.setAttribute("aria-label", `Select all in ${label}`);
-    const allSelected = files.length > 0 && files.every((f) => this.selectedFiles.has(f));
-    const someSelected = files.some((f) => this.selectedFiles.has(f));
-    headerCheckbox.checked = allSelected;
-    headerCheckbox.indeterminate = someSelected && !allSelected;
-    headerCheckbox.addEventListener("click", (e) => {
-      e.stopPropagation();
-    });
-    headerCheckbox.addEventListener("change", () => {
-      if (headerCheckbox.checked) {
-        files.forEach((f) => this.selectedFiles.add(f));
-      } else {
-        files.forEach((f) => this.selectedFiles.delete(f));
+      row.createSpan({ cls: "confluence-file-name", text: file.basename });
+      if (file.parent && file.parent.path !== "/") {
+        row.createSpan({ cls: "confluence-file-path", text: file.parent.path });
       }
-      this.renderList();
+      return { row, checkbox, file, path: file.path.toLowerCase() };
     });
-    header.createSpan({ cls: "confluence-section-label", text: label });
-    header.createSpan({
-      cls: "confluence-section-count",
-      text: `(${files.length})`
+    toggle.addEventListener("click", () => {
+      collapsed = !collapsed;
+      refresh();
     });
-    header.createSpan({
-      cls: `confluence-section-toggle ${isCollapsed ? "is-collapsed" : ""}`,
-      text: "\u25BC"
-    });
-    header.addEventListener("click", (e) => {
-      if (e.target.tagName === "INPUT") return;
-      if (this.collapsedSections.has(label)) {
-        this.collapsedSections.delete(label);
-      } else {
-        this.collapsedSections.add(label);
+    bulk.addEventListener("change", () => {
+      for (const { row, file } of rows) {
+        if (row.hidden) continue;
+        if (bulk.checked) selected.add(file);
+        else selected.delete(file);
       }
-      this.renderList();
+      refresh();
     });
-    const itemsEl = sectionEl.createDiv({
-      cls: `confluence-section-items ${isCollapsed ? "is-collapsed" : ""}`
-    });
-    for (const file of files) {
-      this.renderFileItem(itemsEl, file);
-    }
-  }
-  /**
-   * Render a single file row with a checkbox, file name, and path.
-   */
-  renderFileItem(container, file) {
-    if (!isMarkdownFile(file)) return;
-    const row = container.createDiv({ cls: "confluence-file-item" });
-    row.setAttribute("role", "listitem");
-    const checkbox = row.createEl("input", { type: "checkbox" });
-    checkbox.checked = this.selectedFiles.has(file);
-    checkbox.setAttribute("aria-label", `Select ${file.basename}`);
-    checkbox.addEventListener("click", (e) => {
-      e.stopPropagation();
-    });
-    checkbox.addEventListener("change", () => {
-      if (checkbox.checked) {
-        this.selectedFiles.add(file);
-      } else {
-        this.selectedFiles.delete(file);
+    let lastQuery = "";
+    return (query) => {
+      const filterChanged = query !== lastQuery;
+      if (filterChanged) collapsed = false;
+      lastQuery = query;
+      let matched = 0;
+      let checked = 0;
+      for (const { row, checkbox, file, path } of rows) {
+        if (filterChanged) row.hidden = !path.includes(query);
+        if (row.hidden) continue;
+        matched++;
+        checkbox.checked = selected.has(file);
+        if (checkbox.checked) checked++;
       }
-      this.renderList();
-    });
-    row.createSpan({ cls: "confluence-file-name", text: file.basename });
-    const parentPath = file.parent ? file.parent.path : "";
-    if (parentPath) {
-      row.createSpan({ cls: "confluence-file-path", text: parentPath });
-    }
-    row.addEventListener("click", (e) => {
-      if (e.target.tagName === "INPUT") return;
-      checkbox.checked = !checkbox.checked;
-      checkbox.dispatchEvent(new Event("change"));
-    });
-  }
-  /**
-   * Update the submit button label to reflect the current selection count.
-   */
-  updateSubmitButton() {
-    const count = this.selectedFiles.size;
-    this.submitBtn.textContent = `Publish (${count} file${count !== 1 ? "s" : ""})`;
-    this.submitBtn.disabled = count === 0;
-  }
-  updateChildPagesOption(activeFile, outgoing) {
-    const eligible = activeFile instanceof import_obsidian2.TFile && this.selectedFiles.has(activeFile) && outgoing.some((file) => this.selectedFiles.has(file));
-    this.childPagesOption.disabled = !eligible;
-    if (!eligible) this.childPagesOption.checked = false;
+      section.hidden = !matched;
+      items.hidden = collapsed;
+      toggle.setAttribute("aria-expanded", String(!collapsed));
+      count.textContent = `${checked} / ${matched}  ${collapsed ? "\u25B8" : "\u25BE"}`;
+      bulk.checked = checked === matched && matched > 0;
+      bulk.indeterminate = checked > 0 && checked < matched;
+      bulk.dataset.indeterminate = String(bulk.indeterminate);
+      return { matched, visibleSelected: collapsed ? 0 : checked };
+    };
   }
   onClose() {
     this.contentEl.empty();
-    if (this.styleEl) {
-      this.styleEl.remove();
-    }
   }
 };
-function isMarkdownFile(file) {
-  return file.extension.toLowerCase() === "md";
-}
 
 // src/ui/destination-select-modal.ts
 var import_obsidian3 = require("obsidian");
@@ -1234,16 +1447,16 @@ var DestinationSelectModal = class extends import_obsidian3.SuggestModal {
     super(app);
     this.destinations = destinations;
     this.onChoose_ = onChoose;
-    this.setPlaceholder("Select a publish destination...");
+    this.setPlaceholder("Find by label, space key or parent page ID");
   }
   getSuggestions(query) {
-    const lower = query.toLowerCase();
+    const lower = query.trim().toLowerCase();
     const valid = this.destinations.filter(
       (destination) => validateDestination(destination).length === 0
     );
     if (!lower) return valid;
     return valid.filter(
-      (d) => d.label.toLowerCase().includes(lower) || d.spaceKey.toLowerCase().includes(lower)
+      (d) => d.label.toLowerCase().includes(lower) || d.spaceKey.toLowerCase().includes(lower) || d.parentPageId.toLowerCase().includes(lower)
     );
   }
   renderSuggestion(dest, el) {
@@ -1267,11 +1480,12 @@ function initialProgressState() {
   return {
     totalPages: 0,
     completedPages: 0,
+    unsavedRecords: 0,
     succeeded: 0,
     failed: 0,
     done: false,
     cancelled: false,
-    label: "Preparing..."
+    label: "Checking notes and destination\u2026"
   };
 }
 function createCancelHandler(onCancel) {
@@ -1288,31 +1502,21 @@ function reduceProgress(state, event) {
     case "planned":
       return runningState(state, { totalPages: event.total });
     case "page-updated":
-      return runningState(state, {
-        completedPages: Math.min(state.completedPages + 1, state.totalPages)
-      });
     case "failed":
-      if (event.phase !== "content-update") return state;
+      if (event.type === "failed" && event.phase !== "content-update" && event.phase !== "metadata-write") return state;
       return runningState(state, {
-        completedPages: Math.min(state.completedPages + 1, state.totalPages)
+        completedPages: Math.min(state.completedPages + 1, state.totalPages),
+        unsavedRecords: state.unsavedRecords + (event.type === "failed" && event.phase === "metadata-write" ? 1 : 0)
       });
     case "cancelled":
-      return {
-        ...state,
-        succeeded: event.succeeded,
-        failed: event.failed,
-        done: true,
-        cancelled: true,
-        label: "Publishing cancelled."
-      };
     case "complete":
       return {
         ...state,
-        completedPages: state.totalPages,
         succeeded: event.succeeded,
         failed: event.failed,
         done: true,
-        label: `Done \u2014 ${event.succeeded} succeeded, ${event.failed} failed`
+        cancelled: event.type === "cancelled",
+        label: resultLabel(event, state.unsavedRecords)
       };
     case "page-created":
     case "attachment-created":
@@ -1327,6 +1531,16 @@ function runningState(state, changes) {
     label: `Publishing ${next.completedPages} / ${next.totalPages} pages...`
   };
 }
+function resultLabel(event, unsaved) {
+  const published = event.succeeded + unsaved;
+  const failed = event.failed - unsaved;
+  const cancelled = event.type === "cancelled";
+  if (cancelled && !published && !failed) return "Cancelled before any pages finished.";
+  if (!cancelled && !event.failed) return `${published} page${published === 1 ? "" : "s"} published`;
+  const summary = `${published} published, ${failed} failed`;
+  const warning = unsaved ? ` \xB7 ${unsaved} local record${unsaved === 1 ? "" : "s"} not saved` : "";
+  return (cancelled ? "Cancelled \xB7 " : "") + summary + warning;
+}
 
 // src/ui/progress-modal.ts
 var ProgressModal = class extends import_obsidian4.Modal {
@@ -1337,80 +1551,190 @@ var ProgressModal = class extends import_obsidian4.Modal {
   }
   onOpen() {
     const { contentEl } = this;
-    contentEl.empty();
     contentEl.addClass("confluence-progress");
-    contentEl.createEl("h2", { text: "Publishing to Confluence" });
-    this.statusEl = contentEl.createDiv({ cls: "confluence-progress-status" });
-    this.statusEl.textContent = this.state.label;
-    this.progressBar = contentEl.createEl("progress", {
-      cls: "confluence-progress-bar"
-    });
-    this.progressBar.max = 100;
-    this.progressBar.value = 0;
+    labelDialog(this, "Publishing to Confluence");
+    this.statusEl = contentEl.createDiv({ cls: "confluence-progress-status", text: this.state.label });
+    this.statusEl.setAttribute("role", "status");
+    this.progressBar = contentEl.createEl("progress", { cls: "confluence-progress-bar" });
+    this.progressBar.setAttribute("aria-label", "Pages processed");
     this.progressBar.style.width = "100%";
-    this.progressBar.style.height = "8px";
     this.logEl = contentEl.createDiv({ cls: "confluence-progress-log" });
-    this.logEl.style.maxHeight = "300px";
-    this.logEl.style.overflowY = "auto";
-    this.logEl.style.marginTop = "12px";
-    this.logEl.style.fontSize = "0.85em";
-    this.actionBtn = contentEl.createEl("button", {
-      text: "Cancel",
-      cls: "mod-cta"
-    });
-    this.actionBtn.style.marginTop = "12px";
+    this.logEl.style.cssText = "max-height:40vh;overflow-y:auto;overflow-wrap:anywhere;margin-top:12px;font-size:var(--font-ui-small);user-select:text";
+    const buttons = contentEl.createDiv({ cls: "modal-button-container" });
+    this.actionBtn = buttons.createEl("button", { text: "Cancel" });
     this.actionBtn.addEventListener("click", () => {
-      if (this.state.done) this.close();
-      else this.cancel();
+      if (this.state.done) {
+        this.close();
+        return;
+      }
+      this.actionBtn.disabled = true;
+      this.actionBtn.textContent = "Cancelling\u2026";
+      this.statusEl.textContent = "Waiting for the current operation to stop\u2026";
+      this.cancel();
     });
   }
   handleEvent(event) {
+    if (this.state.done) return;
+    const previous = this.state;
+    this.state = reduceProgress(previous, event);
     this.appendEvent(event);
-    this.state = reduceProgress(this.state, event);
-    this.statusEl.textContent = this.state.label;
-    this.progressBar.value = progressPercent(this.state);
-    if (this.state.done) this.actionBtn.textContent = "Close";
+    if (this.state === previous) return;
+    if (this.state.totalPages > 0) {
+      this.progressBar.max = this.state.totalPages;
+      this.progressBar.value = this.state.completedPages;
+    }
+    if (this.state.done) {
+      this.titleEl.textContent = "Confluence publish results";
+      this.progressBar.hidden = this.state.totalPages === 0;
+      this.actionBtn.disabled = false;
+      this.actionBtn.textContent = "Close";
+      this.actionBtn.addClass("mod-cta");
+      const error = this.logEl.querySelector(".confluence-log-error");
+      if (error) error.scrollIntoView({ block: "nearest" });
+    }
+    if (!this.actionBtn.disabled) this.statusEl.textContent = this.state.label;
   }
   appendEvent(event) {
-    var _a;
+    if (event.type === "planned" || event.type === "cancelled" || event.type === "complete") return;
+    const { logEl } = this;
+    const atBottom = logEl.scrollHeight - logEl.clientHeight - logEl.scrollTop < 2;
+    const line = logEl.createDiv({ cls: "confluence-log-line" });
+    line.style.padding = "4px 0";
     switch (event.type) {
       case "page-created":
-        this.appendLog("created", event.title);
+        line.textContent = `Placeholder created \xB7 ${event.title}`;
         break;
       case "attachment-created":
       case "attachment-updated":
-        this.appendLog("image", event.filename);
+        line.textContent = `Image uploaded \xB7 ${event.filename}`;
         break;
       case "page-updated":
-        this.appendLog("updated", event.title);
+        line.appendText("Published \xB7 ");
+        line.createEl("a", { text: event.title, href: event.pageUrl, cls: "external-link" });
         break;
       case "failed":
-        this.appendLog("error", `${(_a = event.title) != null ? _a : "Publish"}: ${event.error}`);
-        break;
-      case "planned":
-      case "cancelled":
-      case "complete":
+        line.addClass("confluence-log-error");
+        line.style.color = "var(--text-error)";
+        const message = event.phase === "metadata-write" ? `Published to Confluence, but the local record could not be saved. ${event.error}` : event.error;
+        line.textContent = event.title ? `${event.title}: ${message}` : message;
         break;
     }
-  }
-  appendLog(kind, message) {
-    const line = this.logEl.createDiv({ cls: "confluence-log-line" });
-    const icon = { created: "\u2795", updated: "\u2705", image: "\u{1F5BC}", error: "\u274C" }[kind];
-    line.style.padding = "2px 0";
-    if (kind === "error") line.style.color = "var(--text-error, #e53e3e)";
-    line.textContent = `${icon} ${message}`;
-    this.logEl.scrollTop = this.logEl.scrollHeight;
+    if (atBottom) logEl.scrollTop = logEl.scrollHeight;
   }
   onClose() {
     if (!this.state.done) this.cancel();
     this.contentEl.empty();
   }
 };
-function progressPercent(state) {
-  if (state.done) return 100;
-  if (state.totalPages === 0) return 0;
-  return Math.round(state.completedPages / state.totalPages * 100);
-}
+
+// src/ui/overwrite-target-modal.ts
+var import_obsidian5 = require("obsidian");
+var OverwriteTargetModal = class extends import_obsidian5.Modal {
+  constructor(app, notePath, destination, onSubmit) {
+    super(app);
+    this.notePath = notePath;
+    this.destination = destination;
+    this.onSubmit = onSubmit;
+    this.lookup = new AbortController();
+  }
+  onOpen() {
+    const { contentEl, destination } = this;
+    contentEl.style.overflowWrap = "anywhere";
+    const description = contentEl.createDiv({
+      text: `Choose the page in ${destination.label || destination.spaceKey} (space ${destination.spaceKey}) to replace with ${this.notePath}. You can review the page before anything changes.`
+    });
+    labelDialog(this, "Overwrite existing page", description);
+    const form = contentEl.createEl("form");
+    form.style.marginTop = "16px";
+    const label = form.createEl("label", { text: "Page URL or page ID" });
+    const input = label.createEl("input", { type: "text" });
+    input.style.cssText = "display:block;width:100%;margin-top:4px";
+    input.autocomplete = "off";
+    const error = form.createDiv();
+    error.setAttribute("role", "alert");
+    error.style.cssText = "margin-top:8px;color:var(--text-error);white-space:pre-line";
+    const buttons = form.createDiv({ cls: "modal-button-container" });
+    const cancel = buttons.createEl("button", { text: "Cancel", type: "button" });
+    cancel.addEventListener("click", () => this.close());
+    const review = buttons.createEl("button", { cls: "mod-cta", text: "Review", type: "submit" });
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (review.disabled) return;
+      error.textContent = "";
+      review.disabled = true;
+      review.textContent = "Checking page\u2026";
+      this.onSubmit(input.value, this.lookup.signal).catch((caught) => {
+        error.textContent = caught instanceof Error ? caught.message : String(caught);
+      }).finally(() => {
+        review.disabled = false;
+        review.textContent = "Review";
+      });
+    });
+    input.focus();
+  }
+  onClose() {
+    this.lookup.abort();
+  }
+};
+
+// src/ui/publish-review-modal.ts
+var import_obsidian6 = require("obsidian");
+var PublishReviewModal = class extends import_obsidian6.Modal {
+  constructor(app, review, onConfirm) {
+    super(app);
+    this.review = review;
+    this.onConfirm = onConfirm;
+  }
+  onOpen() {
+    var _a;
+    const { contentEl } = this;
+    const { site, destination, files, options: options2, canGoBack, overwrite } = this.review;
+    contentEl.style.overflowWrap = "anywhere";
+    const target = contentEl.createDiv();
+    target.createEl("strong", { text: destination.label || destination.spaceKey });
+    target.createDiv({ text: site, cls: "setting-item-description" });
+    target.createDiv({
+      text: overwrite ? `Space: ${destination.spaceKey}` : `Space: ${destination.spaceKey} \xB7 Destination parent ID: ${destination.parentPageId}`
+    });
+    if (overwrite) this.renderOverwrite(target, overwrite);
+    labelDialog(this, overwrite ? "Review before overwriting" : "Review before publishing", target);
+    const list2 = contentEl.createDiv({ cls: "confluence-review-list" });
+    list2.style.cssText = "margin-top:16px;max-height:40vh;overflow-y:auto";
+    list2.setAttribute("role", "list");
+    list2.setAttribute("aria-label", "Notes to publish");
+    for (const file of files) {
+      const row = list2.createDiv({ text: file.path });
+      row.setAttribute("role", "listitem");
+      row.style.cssText = "padding:6px 0;border-top:1px solid var(--background-modifier-border)";
+      if ((_a = options2.outgoingChildPaths) == null ? void 0 : _a.has(file.path)) {
+        row.createDiv({ cls: "setting-item-description", text: `Child of ${options2.mainPath}` });
+      } else if (!overwrite && file.savedParentPageId) {
+        row.createDiv({ cls: "setting-item-description", text: `Keeps parent page ID: ${file.savedParentPageId}` });
+      }
+    }
+    const buttons = contentEl.createDiv({ cls: "modal-button-container" });
+    const cancel = buttons.createEl("button", { text: canGoBack ? "Back" : "Cancel" });
+    cancel.addEventListener("click", () => this.close());
+    const publish = buttons.createEl("button", overwrite ? { cls: "mod-warning", text: "Overwrite page" } : { cls: "mod-cta", text: `Publish ${noteCount(files.length)}` });
+    publish.addEventListener("click", () => {
+      this.close();
+      this.onConfirm();
+    }, { once: true });
+    cancel.focus();
+  }
+  renderOverwrite(target, overwrite) {
+    const { title, pageId, pageUrl: pageUrl2, version } = overwrite;
+    const page = target.createDiv();
+    page.style.marginTop = "12px";
+    page.appendText("Page to overwrite: ");
+    page.createEl("a", { text: title, href: pageUrl2 });
+    page.appendText(` (ID ${pageId}, version ${version})`);
+    const warning = target.createDiv({
+      text: "The note below replaces the entire page body. The page title is kept, and the current body stays available in the Confluence page history."
+    });
+    warning.style.color = "var(--text-error)";
+  }
+};
 
 // node_modules/marked/lib/marked.esm.js
 function _getDefaults() {
@@ -3486,7 +3810,7 @@ var parser = _Parser.parse;
 var lexer = _Lexer.lex;
 
 // src/converter/attachment-name.ts
-var import_crypto2 = require("crypto");
+var import_crypto3 = require("crypto");
 function attachmentNameForPath(vaultPath) {
   const normalizedPath = vaultPath.replace(/\\/g, "/");
   const basename = normalizedPath.slice(normalizedPath.lastIndexOf("/") + 1);
@@ -3495,8 +3819,8 @@ function attachmentNameForPath(vaultPath) {
   const safeExtension = dot > 0 ? basename.slice(dot + 1).toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") : "";
   const extension = safeExtension ? `.${safeExtension}` : "";
   const safeStem = stem.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "attachment";
-  const digest = (0, import_crypto2.createHash)("sha256").update(normalizedPath).digest("hex").slice(0, 12);
-  return `${safeStem}-${digest}${extension}`;
+  const digest2 = (0, import_crypto3.createHash)("sha256").update(normalizedPath).digest("hex").slice(0, 12);
+  return `${safeStem}-${digest2}${extension}`;
 }
 
 // src/converter/obsidian-marked-extension.ts
@@ -3981,27 +4305,6 @@ function convertMarkdown(markdown, context) {
   return { storage, images, issues };
 }
 
-// src/domain/publication.ts
-var PAGE_OWNERSHIP_PROPERTY = "obsidian-confluence-publisher";
-function normalizeBaseUrl(value) {
-  return value.trim().replace(/\/+$/, "");
-}
-function destinationSnapshot(baseUrl, destination) {
-  return {
-    destinationId: destination.id,
-    baseUrl: normalizeBaseUrl(baseUrl),
-    spaceKey: destination.spaceKey.trim(),
-    parentPageId: destination.parentPageId.trim()
-  };
-}
-function isSameDestination(left, right) {
-  return left.destinationId === right.destinationId && normalizeBaseUrl(left.baseUrl) === normalizeBaseUrl(right.baseUrl) && left.spaceKey === right.spaceKey && left.parentPageId === right.parentPageId;
-}
-function isSamePublicationDestination(record, destination) {
-  var _a;
-  return record.destinationId === destination.destinationId && normalizeBaseUrl(record.baseUrl) === normalizeBaseUrl(destination.baseUrl) && record.spaceKey === destination.spaceKey && ((_a = record.destinationParentPageId) != null ? _a : record.parentPageId) === destination.parentPageId;
-}
-
 // src/domain/publication-metadata.ts
 var PUBLICATIONS_KEY = "confluence-publications";
 function readPublication(frontmatter, destinationId) {
@@ -4020,7 +4323,8 @@ function readPublication(frontmatter, destinationId) {
     parentPageId: value["parent-page-id"],
     pageId: value["page-id"],
     pageUrl: value["page-url"],
-    ...destinationParentPageId === void 0 ? {} : { destinationParentPageId }
+    ...destinationParentPageId === void 0 ? {} : { destinationParentPageId },
+    ...typeof value["page-title"] === "string" ? { pageTitle: value["page-title"] } : {}
   };
 }
 function readLegacyPublication(frontmatter) {
@@ -4037,7 +4341,8 @@ function writePublication(frontmatter, record) {
     "parent-page-id": record.parentPageId,
     "page-id": record.pageId,
     "page-url": record.pageUrl,
-    ...record.destinationParentPageId === void 0 ? {} : { "destination-parent-page-id": record.destinationParentPageId }
+    ...record.destinationParentPageId === void 0 ? {} : { "destination-parent-page-id": record.destinationParentPageId },
+    ...record.pageTitle === void 0 ? {} : { "page-title": record.pageTitle }
   };
   const next = { ...frontmatter, [PUBLICATIONS_KEY]: current };
   delete next["confluence-page-id"];
@@ -4048,186 +4353,9 @@ function isRecord3(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-// src/domain/publication-planner.ts
-async function buildPublicationPlan(input) {
-  var _a;
-  const { snapshot, issues: localIssues } = validatePublicationPlanInput(input.baseUrl, input.destination, input.notes);
-  const parentPageId = (_a = input.parentPageId) != null ? _a : snapshot.parentPageId;
-  if (localIssues.length > 0) return { ok: false, issues: localIssues };
-  const pages = [];
-  const remoteIssues = [];
-  for (const note of input.notes) {
-    input.signal.throwIfAborted();
-    const resolution = await resolveNote(snapshot, parentPageId, note, input.repository, input.signal);
-    if ("issue" in resolution) remoteIssues.push(resolution.issue);
-    else pages.push(resolution.page);
-  }
-  return remoteIssues.length > 0 ? { ok: false, issues: remoteIssues } : { ok: true, snapshot, pages };
-}
-function validatePublicationPlanInput(baseUrl, destination, notes) {
-  const snapshot = destinationSnapshot(baseUrl, destination);
-  return { snapshot, issues: validateLocalInput(snapshot, notes) };
-}
-function validateLocalInput(snapshot, notes) {
-  var _a;
-  const issues = [];
-  if (snapshot.spaceKey === "" || snapshot.parentPageId === "") {
-    issues.push({
-      code: "invalid-destination",
-      path: null,
-      message: "Please enter the destination space key and parent page ID."
-    });
-  }
-  issues.push(...collectDuplicates(notes, (note) => note.title.trim(), "duplicate-title", "Duplicate publication title"));
-  issues.push(...collectDuplicates(
-    notes,
-    (note) => {
-      var _a2, _b, _c, _d;
-      return (_d = (_c = (_a2 = note.publication) == null ? void 0 : _a2.pageId) != null ? _c : (_b = note.legacyPublication) == null ? void 0 : _b.pageId) != null ? _d : "";
-    },
-    "duplicate-page-id",
-    "Duplicate Confluence page ID"
-  ));
-  for (const note of notes) {
-    for (const image of note.images) {
-      if (image.resolvedPath === null) {
-        issues.push({
-          code: "unresolved-image",
-          path: note.path,
-          message: `Unable to resolve image "${image.sourcePath}". Check the linked file.`
-        });
-      }
-    }
-    if (note.publication !== null && !isSamePublicationDestination(note.publication, snapshot)) {
-      issues.push({
-        code: "destination-mismatch",
-        path: note.path,
-        message: "The saved publication destination does not match the selected destination."
-      });
-    }
-    const legacyPageUrl = (_a = note.legacyPublication) == null ? void 0 : _a.pageUrl;
-    if (legacyPageUrl !== null && legacyPageUrl !== void 0 && !isUrlWithinBase(legacyPageUrl, snapshot.baseUrl)) {
-      issues.push({
-        code: "destination-mismatch",
-        path: note.path,
-        message: "The legacy Confluence URL does not match the selected base URL."
-      });
-    }
-  }
-  return issues;
-}
-function collectDuplicates(notes, valueOf, code, description) {
-  const groups = /* @__PURE__ */ new Map();
-  for (const note of notes) {
-    const value = valueOf(note);
-    if (value === "") continue;
-    const group = groups.get(value);
-    if (group === void 0) groups.set(value, [note]);
-    else group.push(note);
-  }
-  const issues = [];
-  for (const [value, group] of groups) {
-    if (group.length < 2) continue;
-    const paths = group.map((note) => note.path).join(", ");
-    for (const note of group) {
-      issues.push({
-        code,
-        path: note.path,
-        message: `${description} "${value}" is duplicated: ${paths}`
-      });
-    }
-  }
-  return issues;
-}
-function isUrlWithinBase(pageUrl2, baseUrl) {
-  try {
-    const page = new URL(pageUrl2);
-    const base = new URL(baseUrl);
-    if (page.origin !== base.origin) return false;
-    const basePath = base.pathname.replace(/\/+$/, "");
-    return page.pathname === basePath || page.pathname.startsWith(`${basePath}/`);
-  } catch (e) {
-    return false;
-  }
-}
-async function resolveNote(snapshot, parentPageId, note, repository, signal) {
-  var _a, _b, _c, _d;
-  const isLegacy = note.publication === null && note.legacyPublication !== null;
-  const savedPageId = (_d = (_c = (_a = note.publication) == null ? void 0 : _a.pageId) != null ? _c : (_b = note.legacyPublication) == null ? void 0 : _b.pageId) != null ? _d : null;
-  if (savedPageId !== null) {
-    const savedPage = await repository.getPage(savedPageId, signal);
-    signal.throwIfAborted();
-    if (savedPage !== null) return resolveSavedPage(snapshot, parentPageId, note, savedPage, isLegacy);
-  }
-  signal.throwIfAborted();
-  const candidates = await repository.findPagesByTitle(snapshot.spaceKey, note.title, signal);
-  signal.throwIfAborted();
-  if (candidates.length === 0) {
-    return {
-      page: {
-        note,
-        ...parentPageId === snapshot.parentPageId ? {} : { parentPageId },
-        pageId: null,
-        operation: "create",
-        migrateLegacy: isLegacy,
-        claimOwnership: false
-      }
-    };
-  }
-  const candidate = candidates[0];
-  if (candidates.length !== 1 || !isExactOwnedPage(candidate, snapshot, parentPageId, note.path)) {
-    return {
-      issue: {
-        code: "ambiguous-page",
-        path: note.path,
-        message: `Unable to safely identify a unique existing page for title "${note.title}". Verify the destination and ownership information.`
-      }
-    };
-  }
-  return {
-    page: {
-      note,
-      ...parentPageId === snapshot.parentPageId ? {} : { parentPageId },
-      pageId: candidate.id,
-      operation: "update",
-      migrateLegacy: isLegacy,
-      claimOwnership: false
-    }
-  };
-}
-function resolveSavedPage(snapshot, parentPageId, note, page, isLegacy) {
-  const exactLocation = page.spaceKey === snapshot.spaceKey && page.parentPageId === parentPageId;
-  const exactOwnership = isExpectedOwnership(page.ownership, snapshot.destinationId, note.path);
-  const acceptableLegacyOwnership = isLegacy && page.ownership === null;
-  if (!exactLocation || !exactOwnership && !acceptableLegacyOwnership) {
-    return {
-      issue: {
-        code: "destination-mismatch",
-        path: note.path,
-        message: `Saved page ID "${page.id}" does not match the destination or ownership information.`
-      }
-    };
-  }
-  return {
-    page: {
-      note,
-      ...parentPageId === snapshot.parentPageId ? {} : { parentPageId },
-      pageId: page.id,
-      operation: "update",
-      migrateLegacy: isLegacy,
-      claimOwnership: acceptableLegacyOwnership
-    }
-  };
-}
-function isExactOwnedPage(page, snapshot, parentPageId, sourcePath) {
-  return page.spaceKey === snapshot.spaceKey && page.parentPageId === parentPageId && isExpectedOwnership(page.ownership, snapshot.destinationId, sourcePath);
-}
-function isExpectedOwnership(ownership, destinationId, sourcePath) {
-  return (ownership == null ? void 0 : ownership.schemaVersion) === 1 && ownership.destinationId === destinationId && ownership.sourcePath === sourcePath;
-}
-
 // src/obsidian/note-repository.ts
-var import_obsidian5 = require("obsidian");
+var import_crypto4 = require("crypto");
+var import_obsidian7 = require("obsidian");
 var FRONTMATTER_START_RE = /^---\r?\n/;
 var FRONTMATTER_RE = /^---\r?\n([\s\S]*?)^---[ \t]*(?:\r?\n|$)/m;
 var InvalidFrontmatterError = class extends Error {
@@ -4245,7 +4373,7 @@ function parseNoteSource(path, basename, raw) {
   if (match === null) return { path, basename, raw, frontmatter: {}, body: raw };
   let parsed;
   try {
-    parsed = (0, import_obsidian5.parseYaml)(match[1]);
+    parsed = (0, import_obsidian7.parseYaml)(match[1]);
   } catch (error) {
     throw new InvalidFrontmatterError(path, error instanceof Error ? error.message : void 0);
   }
@@ -4270,10 +4398,17 @@ function resolveNoteTitle(note, titleSource) {
 var ObsidianNoteRepository = class {
   constructor(app) {
     this.app = app;
+    // One repository per review and publish. A vault path can be reused by a different note.
+    this.reviewed = /* @__PURE__ */ new Map();
   }
   async read(file) {
     const obsidianFile = this.getFile(file.path);
-    return parseNoteSource(file.path, file.basename, await this.app.vault.cachedRead(obsidianFile));
+    const raw = await this.app.vault.cachedRead(obsidianFile);
+    const expected = this.reviewed.get(file.path);
+    if (expected && (this.getFile(file.path) !== obsidianFile || digest(raw) !== expected.digest)) {
+      throw changedNote(file.path);
+    }
+    return parseNoteSource(file.path, file.basename, raw);
   }
   listMarkdownFiles() {
     return this.app.vault.getMarkdownFiles().map(toFileRef);
@@ -4284,18 +4419,40 @@ var ObsidianNoteRepository = class {
       const note = await this.readForVaultScan(file);
       if (note === null) continue;
       const record = readPublication(note.frontmatter, destination.destinationId);
-      if (record !== null && isSameDestination(record, destination)) {
+      if (record !== null && isSamePublicationDestination(record, destination)) {
         published.push({ path: note.path, title: resolveNoteTitle(note, titleSource), record });
       }
     }
     return published;
   }
-  async listPublicationCandidates(destinationId) {
-    const candidates = [];
+  async findNotesForPage(pageId, destination) {
+    const paths = [];
     for (const file of this.listMarkdownFiles()) {
       const note = await this.readForVaultScan(file);
       if (note === null) continue;
-      if (readPublication(note.frontmatter, destinationId) !== null || readLegacyPublication(note.frontmatter) !== null) candidates.push(file);
+      const record = readPublication(note.frontmatter, destination.destinationId);
+      const legacy = record === null ? readLegacyPublication(note.frontmatter) : null;
+      const matches = record !== null ? record.pageId === pageId : (legacy == null ? void 0 : legacy.pageId) === pageId && (legacy.pageUrl === null || isUrlWithinBase(legacy.pageUrl, destination.baseUrl));
+      if (matches) paths.push(note.path);
+    }
+    return paths;
+  }
+  async prepareReview(destinationId, selection) {
+    const files = (selection != null ? selection : this.app.vault.getMarkdownFiles()).map((file) => ({
+      file,
+      ref: toFileRef(file)
+    }));
+    const candidates = [];
+    for (const { file, ref } of files) {
+      if (this.getFile(ref.path) !== file) throw changedNote(ref.path);
+      const note = selection ? await this.read(ref) : await this.readForVaultScan(ref);
+      if (!note) continue;
+      const record = readPublication(note.frontmatter, destinationId);
+      if (!selection && !record && !readLegacyPublication(note.frontmatter)) continue;
+      if (this.getFile(ref.path) !== file) throw changedNote(ref.path);
+      this.reviewed.set(ref.path, { file, digest: digest(note.raw) });
+      const child = (record == null ? void 0 : record.destinationParentPageId) !== void 0 && record.parentPageId !== record.destinationParentPageId;
+      candidates.push(child ? { ...ref, savedParentPageId: record.parentPageId } : ref);
     }
     return candidates;
   }
@@ -4307,8 +4464,10 @@ var ObsidianNoteRepository = class {
     return this.app.vault.readBinary(this.getFile(path));
   }
   async writePublication(file, record) {
+    if (this.reviewed.has(file.path)) await this.read(file);
     const obsidianFile = this.getFile(file.path);
     await this.app.fileManager.processFrontMatter(obsidianFile, (frontmatter) => {
+      if (this.getFile(file.path) !== obsidianFile) throw changedNote(file.path);
       const next = writePublication(frontmatter, record);
       for (const key of Object.keys(frontmatter)) delete frontmatter[key];
       Object.assign(frontmatter, next);
@@ -4316,6 +4475,8 @@ var ObsidianNoteRepository = class {
   }
   getFile(path) {
     const file = this.app.vault.getAbstractFileByPath(path);
+    const expected = this.reviewed.get(path);
+    if (expected && (file !== expected.file || expected.file.path !== path)) throw changedNote(path);
     if (file === null || !("extension" in file)) {
       throw new Error(`Vault file not found: ${path}`);
     }
@@ -4333,6 +4494,12 @@ var ObsidianNoteRepository = class {
 function toFileRef(file) {
   return { path: file.path, basename: file.basename, extension: file.extension };
 }
+function digest(raw) {
+  return (0, import_crypto4.createHash)("sha256").update(raw).digest("hex");
+}
+function changedNote(path) {
+  return new Error(`Note changed or moved: ${path}. Review the selection again.`);
+}
 
 // src/publisher.ts
 var PLACEHOLDER_BODY = "<p>Importing from Obsidian...</p>";
@@ -4341,10 +4508,25 @@ var Publisher = class {
   constructor(dependencies) {
     this.dependencies = dependencies;
   }
+  /** Resolves and checks the page a user wants to overwrite. Performs no remote writes. */
+  async inspectOverwrite(file, destination, reference, signal) {
+    const prepared = await this.prepareCandidates([file], destination, signal);
+    if ("failures" in prepared) throw new Error(prepared.failures.map((failure) => failure.error).join("\n"));
+    const [note] = prepared.candidates;
+    const baseUrl = this.dependencies.settings.confluenceUrl;
+    const { page } = await this.planOverwrite(note, destination, reference, signal);
+    return {
+      pageId: page.id,
+      version: page.version,
+      title: page.title,
+      pageUrl: pageUrl(baseUrl, page.id, page.webui)
+    };
+  }
   async *publish(files, destination, signal, options2 = {}) {
-    var _a, _b, _c, _d;
+    var _a, _b, _c, _d, _e, _f;
     let succeeded = 0;
     let failed = 0;
+    let claim = null;
     try {
       signal.throwIfAborted();
       const inputErrors = validateInput(files, destination, this.dependencies.settings.confluenceUrl);
@@ -4361,12 +4543,16 @@ var Publisher = class {
         yield completeEvent(files.length, 0);
         return;
       }
-      const childPaths = (_a = options2.outgoingChildPaths) != null ? _a : /* @__PURE__ */ new Set();
+      const { overwrite } = options2;
+      if (overwrite !== void 0 && prepared.candidates.length !== 1) {
+        throw new Error("Select exactly one note to overwrite a page.");
+      }
+      const childPaths = (_a = overwrite ? void 0 : options2.outgoingChildPaths) != null ? _a : /* @__PURE__ */ new Set();
       const childCandidates = prepared.candidates.filter((candidate) => childPaths.has(candidate.path));
       const preservedChildCandidates = prepared.candidates.filter(
         (candidate) => {
           var _a2;
-          return !childPaths.has(candidate.path) && ((_a2 = candidate.publication) == null ? void 0 : _a2.destinationParentPageId) !== void 0 && candidate.publication.parentPageId !== candidate.publication.destinationParentPageId;
+          return overwrite === void 0 && !childPaths.has(candidate.path) && ((_a2 = candidate.publication) == null ? void 0 : _a2.destinationParentPageId) !== void 0 && candidate.publication.parentPageId !== candidate.publication.destinationParentPageId;
         }
       );
       const initialCandidates = prepared.candidates.filter(
@@ -4387,7 +4573,13 @@ var Publisher = class {
         yield completeEvent(files.length, 0);
         return;
       }
-      const plan = await buildPublicationPlan({
+      const plan = overwrite !== void 0 ? (await this.planOverwrite(
+        initialCandidates[0],
+        destination,
+        { pageId: overwrite.pageId },
+        signal,
+        overwrite.version
+      )).plan : await buildPublicationPlan({
         baseUrl: this.dependencies.settings.confluenceUrl,
         destination,
         notes: initialCandidates,
@@ -4421,6 +4613,20 @@ var Publisher = class {
         }
         plan.pages.push(...childPlan.pages);
       }
+      const mainPage = plan.pages.find((page) => page.note.path === options2.mainPath);
+      const misplaced = await this.findMisplacedChildren(childCandidates, (_b = mainPage == null ? void 0 : mainPage.pageId) != null ? _b : null, signal);
+      if (misplaced.length > 0) {
+        for (const child of misplaced) {
+          yield {
+            type: "failed",
+            title: child.path,
+            phase: "preflight",
+            error: "This note is already published under another parent page. Publish it without the child-page option to update it in place."
+          };
+        }
+        yield completeEvent(files.length, 0);
+        return;
+      }
       const pageTitles = await this.loadPublishedPageTitles(
         plan.snapshot,
         new Set(prepared.candidates.map((candidate) => candidate.path)),
@@ -4441,7 +4647,7 @@ var Publisher = class {
           try {
             page = await this.dependencies.repository.createPage(
               plan.snapshot.spaceKey,
-              (_b = planned.parentPageId) != null ? _b : plan.snapshot.parentPageId,
+              (_c = planned.parentPageId) != null ? _c : plan.snapshot.parentPageId,
               planned.note.title,
               PLACEHOLDER_BODY,
               signal
@@ -4493,11 +4699,14 @@ var Publisher = class {
         if (planned.claimOwnership) {
           try {
             signal.throwIfAborted();
+            if (overwrite !== void 0) claim = { pageId, ownership };
             await this.dependencies.repository.setPageOwnership(pageId, ownership, signal);
           } catch (error) {
             if (isAbort(error)) throw error;
+            const remaining = claim === null ? null : await this.releaseClaim(claim);
+            claim = null;
             failed++;
-            yield resolutionFailure(planned.note.title, error);
+            yield resolutionFailure(planned.note.title, withRemainingClaim(error, remaining));
             yield completeEvent(files.length, succeeded);
             return;
           }
@@ -4514,7 +4723,7 @@ var Publisher = class {
           childrenPlanned = true;
         }
       }
-      for (const item of resolved) pageTitles.set(item.planned.note.path, item.planned.note.title);
+      for (const item of resolved) pageTitles.set(item.planned.note.path, item.planned.title);
       for (const item of resolved) {
         signal.throwIfAborted();
         try {
@@ -4551,37 +4760,67 @@ var Publisher = class {
           signal.throwIfAborted();
           const current = await this.dependencies.repository.getPage(item.pageId, signal);
           if (current === null) throw new Error(`Page ${item.pageId} disappeared.`);
+          if (overwrite !== void 0) assertStillReviewed(current, overwrite, item.planned, plan.snapshot);
           signal.throwIfAborted();
+          const { note } = item.planned;
+          const title = overwrite !== void 0 ? current.title : publicationTitle(note, current);
           await this.dependencies.repository.updatePage(
             item.pageId,
-            item.planned.note.title,
+            title,
             conversion.storage,
             current.version,
             signal
           );
+          claim = null;
           const record = {
             ...plan.snapshot,
-            parentPageId: (_c = item.planned.parentPageId) != null ? _c : plan.snapshot.parentPageId,
+            parentPageId: (_d = item.planned.parentPageId) != null ? _d : plan.snapshot.parentPageId,
             destinationParentPageId: plan.snapshot.parentPageId,
             pageId: item.pageId,
-            pageUrl: pageUrl(plan.snapshot.baseUrl, item.pageId, (_d = current.webui) != null ? _d : item.webui)
+            // A title-based webui link from before a rename can point to the wrong page.
+            pageUrl: pageUrl(
+              plan.snapshot.baseUrl,
+              item.pageId,
+              current.title === title ? (_e = current.webui) != null ? _e : item.webui : null
+            ),
+            // For a kept Confluence title, keep the old value so the rename stays detectable.
+            // An overwrite drops it: a stale value could match and rename the page next time.
+            pageTitle: title === note.title ? title : overwrite !== void 0 ? void 0 : (_f = note.publication) == null ? void 0 : _f.pageTitle
           };
-          await this.dependencies.notes.writePublication(item.file, record);
+          try {
+            await this.dependencies.notes.writePublication(item.file, record);
+          } catch (error) {
+            failed++;
+            yield {
+              type: "failed",
+              title: item.planned.note.title,
+              phase: "metadata-write",
+              error: errorMessage(error)
+            };
+            continue;
+          }
           succeeded++;
-          yield { type: "page-updated", title: item.planned.note.title };
+          yield { type: "page-updated", title, pageUrl: record.pageUrl };
         } catch (error) {
           if (isAbort(error)) throw error;
+          const remaining = claim === null ? null : await this.releaseClaim(claim);
+          claim = null;
           failed++;
           yield {
             type: "failed",
             title: item.planned.note.title,
             phase: "content-update",
-            error: errorMessage(error)
+            error: errorMessage(withRemainingClaim(error, remaining))
           };
         }
       }
       yield completeEvent(files.length, succeeded);
     } catch (error) {
+      const remaining = claim === null ? null : await this.releaseClaim(claim);
+      if (remaining !== null) {
+        failed++;
+        yield { type: "failed", title: null, phase: "page-resolution", error: remaining };
+      }
       if (isAbort(error)) {
         yield { type: "cancelled", succeeded, failed };
         return;
@@ -4589,6 +4828,58 @@ var Publisher = class {
       failed++;
       yield { type: "failed", title: null, phase: "preflight", error: errorMessage(error) };
       yield completeEvent(files.length, succeeded);
+    }
+  }
+  async planOverwrite(note, destination, reference, signal, expectedVersion) {
+    const result = await planOverwrite({
+      baseUrl: this.dependencies.settings.confluenceUrl,
+      destination,
+      note,
+      reference,
+      signal,
+      expectedVersion,
+      repository: this.dependencies.repository
+    });
+    const others = (await this.dependencies.notes.findNotesForPage(result.page.id, result.plan.snapshot)).filter((path) => path !== note.path);
+    signal.throwIfAborted();
+    if (others.length > 0) {
+      throw new Error(`Page "${result.page.title}" is already recorded in the note "${others.join('", "')}".`);
+    }
+    return result;
+  }
+  /**
+   * Finds children whose existing page is not under the main page. Without this check the
+   * child plan would reject them only after the main page had been created.
+   */
+  async findMisplacedChildren(children, mainPageId, signal) {
+    var _a, _b, _c;
+    const misplaced = [];
+    for (const child of children) {
+      const savedPageId2 = (_c = (_a = child.publication) == null ? void 0 : _a.pageId) != null ? _c : (_b = child.legacyPublication) == null ? void 0 : _b.pageId;
+      if (savedPageId2 === void 0) continue;
+      signal.throwIfAborted();
+      const page = await this.dependencies.repository.getPage(savedPageId2, signal);
+      if (page !== null && page.parentPageId !== mainPageId) misplaced.push(child);
+    }
+    return misplaced;
+  }
+  /**
+   * Undoes the claim of an overwrite that did not replace the page body, so the page is not
+   * left managed by a note that has no record of it. Returns a message if the claim remains.
+   */
+  async releaseClaim(claim) {
+    const cleanup = createCleanupSignal();
+    const { repository } = this.dependencies;
+    try {
+      const page = await repository.getPage(claim.pageId, cleanup.signal);
+      if (page !== null && sameOwnership(page.ownership, claim.ownership)) {
+        await repository.deletePageOwnership(claim.pageId, cleanup.signal);
+      }
+      return null;
+    } catch (error) {
+      return `Page ${claim.pageId} is still marked as managed by this note (${errorMessage(error)}). Run the overwrite command again to finish or retry.`;
+    } finally {
+      cleanup.dispose();
     }
   }
   async buildChildPlan(children, destination, snapshot, parentPageId, signal) {
@@ -4672,6 +4963,22 @@ var Publisher = class {
     }
   }
 };
+function assertStillReviewed(page, reviewed, planned, snapshot) {
+  var _a;
+  if (page.version !== reviewed.version || page.spaceKey !== snapshot.spaceKey || page.parentPageId !== ((_a = planned.parentPageId) != null ? _a : snapshot.parentPageId) || !sameOwnership(page.ownership, {
+    schemaVersion: 1,
+    destinationId: snapshot.destinationId,
+    sourcePath: planned.note.path
+  })) {
+    throw new Error(`Page "${page.title}" was edited or moved while publishing. Its body was not replaced. Review the page again.`);
+  }
+}
+function sameOwnership(left, right) {
+  return (left == null ? void 0 : left.schemaVersion) === right.schemaVersion && left.destinationId === right.destinationId && left.sourcePath === right.sourcePath;
+}
+function withRemainingClaim(error, remaining) {
+  return remaining === null ? error : new Error(`${errorMessage(error)} ${remaining}`);
+}
 function isPublishedPage(sourcePath, record, page, destination) {
   var _a;
   return page.id === record.pageId && page.spaceKey === destination.spaceKey && page.parentPageId === record.parentPageId && ((_a = page.ownership) == null ? void 0 : _a.schemaVersion) === 1 && page.ownership.destinationId === destination.destinationId && page.ownership.sourcePath === sourcePath;
@@ -4783,6 +5090,9 @@ var ConfluenceRepository = class {
       throw error;
     }
     if (!isPageResponse(response)) throw new Error("Confluence returned an invalid page response.");
+    if (response.type !== void 0 && response.type !== "page") {
+      throw new Error(`Confluence content ${pageId} is a ${response.type}, not a page.`);
+    }
     const ownership = await this.fetchOwnership(pageId, signal);
     return resolvePage(response, ownership);
   }
@@ -4850,6 +5160,13 @@ var ConfluenceRepository = class {
       path: `/rest/api/content/${encodeURIComponent(pageId)}/property`,
       body: JSON.stringify({ key: PAGE_OWNERSHIP_PROPERTY, value: ownership }),
       headers: { "Content-Type": "application/json" },
+      signal
+    });
+  }
+  async deletePageOwnership(pageId, signal) {
+    await this.transport.requestEmpty({
+      method: "DELETE",
+      path: `/rest/api/content/${encodeURIComponent(pageId)}/property/${encodeURIComponent(PAGE_OWNERSHIP_PROPERTY)}`,
       signal
     });
   }
@@ -5012,6 +5329,7 @@ function pageCollection(value, isItem, itemName) {
 }
 function isPageResponse(value) {
   if (!isRecord4(value) || typeof value.id !== "string" || value.id.length === 0 || typeof value.title !== "string" || !isRecord4(value.version) || typeof value.version.number !== "number" || !Number.isSafeInteger(value.version.number)) return false;
+  if (value.type !== void 0 && typeof value.type !== "string") return false;
   if (value.space !== void 0 && (!isRecord4(value.space) || typeof value.space.key !== "string")) return false;
   if (value.ancestors !== void 0 && (!Array.isArray(value.ancestors) || !value.ancestors.every((ancestor) => isRecord4(ancestor) && typeof ancestor.id === "string"))) return false;
   return true;
@@ -5118,6 +5436,18 @@ var ConfluenceCloudRepository = class extends ConfluenceRepository {
       signal
     });
   }
+  async deletePageOwnership(pageId, signal) {
+    const property = await this.fetchOwnershipProperty(pageId, signal);
+    if (property === void 0) return;
+    if (typeof property.id !== "string" || property.id.length === 0) {
+      throw new Error("Confluence returned an invalid content property response.");
+    }
+    await this.transport.requestEmpty({
+      method: "DELETE",
+      path: `/api/v2/pages/${encodeURIComponent(pageId)}/properties/${encodeURIComponent(property.id)}`,
+      signal
+    });
+  }
   /**
    * Moves the page to the trash, then tries to purge it so rolled-back placeholders do
    * not accumulate there. Purging needs space admin permission and may hit the rollback
@@ -5169,6 +5499,10 @@ var ConfluenceCloudRepository = class extends ConfluenceRepository {
     return attachments;
   }
   async fetchCloudOwnership(pageId, signal) {
+    const property = await this.fetchOwnershipProperty(pageId, signal);
+    return property === void 0 ? null : parseOwnershipProperty(pageId, property);
+  }
+  async fetchOwnershipProperty(pageId, signal) {
     const query = new URLSearchParams({ key: PAGE_OWNERSHIP_PROPERTY });
     let response;
     try {
@@ -5178,12 +5512,11 @@ var ConfluenceCloudRepository = class extends ConfluenceRepository {
         signal
       });
     } catch (error) {
-      if (error instanceof TransportError && error.status === 404) return null;
+      if (error instanceof TransportError && error.status === 404) return void 0;
       throw error;
     }
     const collection = cloudCollection(response, isRecord4, "content property");
-    const property = collection.results.find((item) => item.key === PAGE_OWNERSHIP_PROPERTY);
-    return property === void 0 ? null : parseOwnershipProperty(pageId, property);
+    return collection.results.find((item) => item.key === PAGE_OWNERSHIP_PROPERTY);
   }
   async spaceIdForKey(spaceKey, signal) {
     const cached = this.spaceIdsByKey.get(spaceKey);
@@ -5318,10 +5651,11 @@ function createConfluenceConnection(settings, createTransport = (options2) => ne
 }
 
 // src/main.ts
-var ConfluencePublisherPlugin = class extends import_obsidian6.Plugin {
+var ConfluencePublisherPlugin = class extends import_obsidian8.Plugin {
   constructor() {
     super(...arguments);
     this.settings = DEFAULT_SETTINGS;
+    this.preparingReview = false;
     this.activePublish = null;
   }
   async onload() {
@@ -5331,10 +5665,11 @@ var ConfluencePublisherPlugin = class extends import_obsidian6.Plugin {
       id: "publish-selected",
       name: "Publish selected notes to Confluence",
       callback: () => {
-        new FileSelectModal(
+        const picker = new FileSelectModal(
           this.app,
-          (selection) => this.selectDestinationAndPublish(selection)
-        ).open();
+          (selection) => this.selectDestination((dest) => this.reviewPublish(dest, selection, picker))
+        );
+        picker.open();
       }
     });
     this.addCommand({
@@ -5343,44 +5678,51 @@ var ConfluencePublisherPlugin = class extends import_obsidian6.Plugin {
       checkCallback: (checking) => {
         const file = this.app.workspace.getActiveFile();
         if (file === null || file.extension.toLowerCase() !== "md") return false;
-        if (!checking) this.selectDestinationAndPublish({ files: [file], mainFile: file, outgoingChildPaths: /* @__PURE__ */ new Set() });
+        if (!checking) this.selectDestination((dest) => this.reviewPublish(dest, {
+          files: [file],
+          mainFile: file,
+          outgoingChildPaths: /* @__PURE__ */ new Set()
+        }));
+        return true;
+      }
+    });
+    this.addCommand({
+      id: "overwrite-existing",
+      name: "Overwrite existing Confluence page with current note",
+      checkCallback: (checking) => {
+        const file = this.app.workspace.getActiveFile();
+        if (file === null || file.extension.toLowerCase() !== "md") return false;
+        if (!checking) this.selectDestination((dest) => {
+          const picker = new OverwriteTargetModal(this.app, file.path, dest, (reference, signal) => this.reviewOverwrite(dest, file, reference, picker, signal));
+          picker.open();
+        });
         return true;
       }
     });
     this.addCommand({
       id: "update-published",
       name: "Update already published notes",
-      callback: () => this.selectDestination((destination) => {
-        void this.updatePublished(destination);
-      })
+      callback: () => this.selectDestination((dest) => this.reviewPublish(dest))
     });
   }
   async loadSettings() {
     const data = await this.loadData();
     this.settings = await loadMigratedSettings(
       data,
-      import_crypto3.randomUUID,
+      import_crypto5.randomUUID,
       (settings) => this.saveData(settings)
     );
   }
-  selectDestinationAndPublish(selection) {
-    const { files } = selection;
-    if (files.length === 0) {
-      new import_obsidian6.Notice("No files selected.");
-      return;
-    }
-    this.selectDestination((destination) => this.runPublish(files, destination, selection));
-  }
   selectDestination(onChoose) {
     if (this.activePublish !== null) {
-      new import_obsidian6.Notice("A Confluence publish is already running.");
+      new import_obsidian8.Notice("A Confluence publish is already running.");
       return;
     }
     const destinations = this.settings.destinations.filter(
       (destination) => validateDestination(destination).length === 0
     );
     if (destinations.length === 0) {
-      new import_obsidian6.Notice("Please configure a complete Confluence destination in settings.");
+      new import_obsidian8.Notice("Please configure a complete Confluence destination in settings.");
       return;
     }
     if (destinations.length === 1) {
@@ -5389,38 +5731,80 @@ var ConfluencePublisherPlugin = class extends import_obsidian6.Plugin {
     }
     new DestinationSelectModal(this.app, destinations, onChoose).open();
   }
-  async updatePublished(destination) {
+  async reviewPublish(target, selection, picker) {
+    var _a;
+    if (this.preparingReview || this.activePublish) {
+      new import_obsidian8.Notice("A Confluence publish is already in progress.");
+      return;
+    }
+    this.preparingReview = true;
     try {
-      const notes = new ObsidianNoteRepository(this.app);
-      const files = await notes.listPublicationCandidates(destination.id);
-      if (files.length === 0) {
-        new import_obsidian6.Notice("No notes are published to this destination.");
+      const destination = { ...target };
+      const errors = validateDestination(destination);
+      if (selection) errors.push(...validatePublishFiles(selection.files));
+      if (errors.length) {
+        new import_obsidian8.Notice(errors.join("\n"));
         return;
       }
-      await this.runPublish(files, destination);
+      const { siteUrl, notes, publisher } = this.createPublisher();
+      const options2 = {
+        mainPath: (_a = selection == null ? void 0 : selection.mainFile) == null ? void 0 : _a.path,
+        outgoingChildPaths: selection == null ? void 0 : selection.outgoingChildPaths
+      };
+      const files = await notes.prepareReview(destination.id, selection == null ? void 0 : selection.files);
+      if (picker && !picker.containerEl.isConnected) return;
+      if (!files.length) {
+        new import_obsidian8.Notice("No notes are published to this destination.");
+        return;
+      }
+      const review = { site: siteUrl, destination, files, options: options2, canGoBack: !!picker };
+      new PublishReviewModal(this.app, review, () => {
+        picker == null ? void 0 : picker.close();
+        void this.runPublish(review, publisher);
+      }).open();
     } catch (error) {
-      new import_obsidian6.Notice(`Unable to scan published notes: ${error instanceof Error ? error.message : String(error)}`);
+      new import_obsidian8.Notice(error instanceof Error ? error.message : String(error));
+    } finally {
+      this.preparingReview = false;
     }
   }
-  async runPublish(files, destination, selection) {
-    var _a;
-    if (this.activePublish !== null) {
-      new import_obsidian6.Notice("A Confluence publish is already running.");
-      return;
+  /** Throws a user-facing error, which the page input dialog shows next to the input. */
+  async reviewOverwrite(target, file, input, picker, signal) {
+    if (this.preparingReview || this.activePublish) {
+      throw new Error("A Confluence publish is already in progress.");
     }
-    const errors = [
-      ...validateDestination(destination),
-      ...validatePublishFiles(files)
-    ];
-    if (errors.length > 0) {
-      new import_obsidian6.Notice(errors.join("\n"));
-      return;
-    }
-    let connection;
+    this.preparingReview = true;
     try {
-      connection = createConfluenceConnection(this.settings);
-    } catch (error) {
-      new import_obsidian6.Notice(error instanceof Error ? error.message : String(error));
+      const destination = { ...target };
+      const { siteUrl, notes, publisher } = this.createPublisher();
+      const reference = parsePageReference(input, siteUrl);
+      const files = await notes.prepareReview(destination.id, [file]);
+      const overwrite = await publisher.inspectOverwrite(files[0], destination, reference, signal);
+      if (signal.aborted) return;
+      const options2 = { overwrite: { pageId: overwrite.pageId, version: overwrite.version } };
+      const review = { site: siteUrl, destination, files, options: options2, canGoBack: true, overwrite };
+      new PublishReviewModal(this.app, review, () => {
+        picker.close();
+        void this.runPublish(review, publisher);
+      }).open();
+    } finally {
+      this.preparingReview = false;
+    }
+  }
+  createPublisher() {
+    const { siteUrl, repository } = createConfluenceConnection(this.settings);
+    const notes = new ObsidianNoteRepository(this.app);
+    const publisher = new Publisher({
+      notes,
+      repository,
+      // Publication records and page links use the site URL, never the API gateway.
+      settings: { ...this.settings, confluenceUrl: siteUrl }
+    });
+    return { siteUrl, notes, publisher };
+  }
+  async runPublish({ files, destination, options: options2 }, publisher) {
+    if (this.activePublish !== null) {
+      new import_obsidian8.Notice("A Confluence publish is already running.");
       return;
     }
     const controller = new AbortController();
@@ -5428,16 +5812,12 @@ var ConfluencePublisherPlugin = class extends import_obsidian6.Plugin {
     const progressModal = new ProgressModal(this.app, () => controller.abort());
     progressModal.open();
     try {
-      const publisher = this.createPublisher(connection);
-      for await (const event of publisher.publish(files, destination, controller.signal, {
-        mainPath: (_a = selection == null ? void 0 : selection.mainFile) == null ? void 0 : _a.path,
-        outgoingChildPaths: selection == null ? void 0 : selection.outgoingChildPaths
-      })) {
+      for await (const event of publisher.publish(files, destination, controller.signal, options2)) {
         progressModal.handleEvent(event);
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      new import_obsidian6.Notice(`Publishing failed: ${message}`);
+      new import_obsidian8.Notice(`Publishing failed: ${message}`);
       progressModal.handleEvent({
         type: "failed",
         title: null,
@@ -5448,13 +5828,5 @@ var ConfluencePublisherPlugin = class extends import_obsidian6.Plugin {
     } finally {
       this.activePublish = null;
     }
-  }
-  createPublisher(connection) {
-    return new Publisher({
-      notes: new ObsidianNoteRepository(this.app),
-      repository: connection.repository,
-      // Publication records and page links use the site URL, never the API gateway.
-      settings: { ...this.settings, confluenceUrl: connection.siteUrl }
-    });
   }
 };

@@ -1,5 +1,6 @@
 export interface ConfluencePageResponse {
   id: string;
+  type?: string;
   title: string;
   space?: { key: string };
   ancestors?: Array<{ id: string }>;

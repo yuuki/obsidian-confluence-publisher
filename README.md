@@ -6,6 +6,7 @@ Publish Obsidian notes to **Confluence Cloud** and **Confluence Server / Data Ce
 
 - **Safe multi-destination publishing** — Each destination has a stable identity, and every note keeps an independent publication record for each destination.
 - **Ownership-aware updates** — Published pages carry an `obsidian-confluence-publisher` content property. A manually created page with the same title is never claimed or overwritten automatically.
+- **Explicit overwrite** — Replace one existing page, including one written by hand, after naming it by URL or ID and reviewing it.
 - **Wikilink resolution** — Links to notes already published to the selected destination remain Confluence page links even during a single-note publish.
 - **Storage Format conversion** — Markdown is parsed as tokens before rendering headings, tables, code, callouts, task lists, wikilinks, and embeds to Confluence Storage Format.
 - **Reliable image updates** — Vault paths produce collision-resistant attachment names, and referenced attachments are created or updated on every publish.
@@ -63,14 +64,16 @@ Open Obsidian → Settings → Confluence Publisher.
 |---|---|
 | **Deployment** | `Server / Data Center` (default) or `Cloud (atlassian.net)`. |
 | **Confluence URL** | Server/DC: base URL including its context path if applicable. Cloud: the site URL; any path is replaced by `/wiki`, so `https://example.atlassian.net`, `https://example.atlassian.net/wiki`, and a pasted page URL are equivalent. HTTPS is required except for loopback development URLs. |
-| **Destinations** | One or more presets containing a label, Space Key, and direct Parent Page ID. Incomplete rows remain editable but cannot be selected for publishing. |
+| **Destinations** | One or more presets containing an optional label, Space Key, and direct Parent Page ID. Incomplete rows remain editable but cannot be selected for publishing. |
 | **Authentication** | Server/DC: Personal Access Token or Basic Auth. Cloud: account email and API token (sent as Basic Auth), stored separately from the Server/DC credentials so switching deployments never sends one product's credentials to the other. Choose **API token (classic)** or **API token with scopes**; see [Scoped API tokens](#scoped-api-tokens-cloud). |
 | **Strip frontmatter** | Remove YAML frontmatter from published content (enabled by default). |
-| **Title source** | Use the frontmatter `title` value when present, or use the note filename. |
+| **Title source** | Use the frontmatter `title` value when present, or use the note filename. A title changed later in Confluence is kept; see [Page titles](#page-titles). |
 
 To find a Parent Page ID, open the target parent page and locate `pageId=123456` in its URL (Server/DC) or the number in `/wiki/spaces/KEY/pages/123456/...` (Cloud). On Cloud, the Space Key is the key shown in `/wiki/spaces/KEY/`; personal spaces use keys such as `~5f1a...`.
 
 Changing the label of a destination keeps its identity. Changing its space or parent makes existing publication records fail validation; add a new destination when it should represent a different target.
+
+**Remove destination** asks for confirmation. Removing a destination leaves Confluence pages and note metadata intact. Adding the same space and parent again generates a new destination ID, so it cannot update pages owned by the removed destination.
 
 ### Scoped API tokens (Cloud)
 
@@ -96,15 +99,51 @@ The scope for each v2 endpoint follows Atlassian's v2 reference. The v1 attachme
 
 ## Usage
 
-The Command Palette provides three commands:
+The Command Palette provides four commands:
 
 | Command | Description |
 |---|---|
 | **Publish selected notes to Confluence** | Select Markdown notes from the current note, outgoing links, or backlinks, then choose a destination. When the current note and outgoing links are selected, the outgoing links can be published as child pages of the current note. |
 | **Publish current note to Confluence** | Publish the active Markdown note to a selected destination. The command is unavailable for non-Markdown files. |
+| **Overwrite existing Confluence page with current note** | Replace one page you name by URL or page ID with the active note. See [Overwrite an existing page](#overwrite-an-existing-page). |
 | **Update already published notes** | Choose a destination first, then update only notes recorded for that destination. Notes with validated legacy metadata are also migration candidates. |
 
-Only one publish can run at a time. The progress dialog's **Cancel** action stops new network work and waits for the current request to finish canceling.
+In **Publish selected notes**, filter by name or path. Section checkboxes affect matching notes in that section. Filtering or collapsing a section keeps your selections and shows how many are hidden. Choose **Review** to continue.
+
+All commands show a final review, even with a single destination. If several destinations are available, search by label, space key, or parent page ID. Check the site, space, parent page ID, note paths, and any selected child pages before choosing **Publish**. Existing child pages show their saved parent ID when they will keep that parent. Use **Back** to edit a selection without losing the filter.
+
+Review reads the selected notes locally. If a note is moved, replaced, or edited while you review, the plugin stops at preflight. Start the command again to review the latest version.
+
+Only one publish can run at a time. **Cancel** stops new network work and waits for the current request to finish canceling. Completed changes are kept. The results dialog links to successfully published pages and brings the first error into view if any occurred. If Confluence accepted an update but the local publication record could not be saved, the results count the page as published and flag the unsaved record separately.
+
+### Page titles
+
+A new page takes the note title. After that you can rename the page in Confluence, and publishing the note again updates the body but keeps your title. Links from other notes use the new title the next time those notes are published.
+
+If the title was not changed in Confluence, changing the note title renames the page on the next publish. If both changed, the Confluence title wins. To let the note control the title again, rename the page in Confluence to match the note title and publish once.
+
+The plugin detects a rename by comparing the page with `page-title`, the last title it set. Pages published before this was recorded keep their current Confluence title until it matches the note title at a publish. Overwriting a page keeps its title in the same way.
+
+### Overwrite an existing page
+
+Use this to take over a page that was written by hand or by another tool.
+
+1. Run **Overwrite existing Confluence page with current note** and choose a destination in the same space as the page. The page may be under any parent.
+2. Enter the page URL or the numeric page ID. Short links (`/x/...`) are not supported.
+3. Review the page title, ID, and version, then choose **Overwrite page**.
+
+The note replaces the whole page body. The page keeps its title, ID, parent, child pages, page comments, and existing attachments, and the previous body stays in the Confluence page history. Content that exists only in Confluence, such as macros, is not merged, and inline comments lose the text they were attached to.
+
+Afterwards the note manages the page, so the other publish commands update it in place under its current parent. A note whose page is under a different parent cannot also be published with the child-page option; the plugin reports this before creating any page.
+
+If the overwrite fails or is canceled before the body is replaced, the plugin removes the ownership property it added. Images uploaded by then remain as page attachments.
+
+The plugin leaves the page body unchanged if:
+
+- the page was edited or moved after you reviewed it, including while images are uploading
+- it is in another space, or has no parent page (such as a space home page)
+- another note or destination already manages it, or another note in the vault records it
+- the note is already published to a different page that still exists at that destination
 
 ### Publication frontmatter
 
@@ -118,6 +157,7 @@ confluence-publications:
     parent-page-id: "12345"
     page-id: "67890"
     page-url: https://confluence.example.com/pages/viewpage.action?pageId=67890
+    page-title: My note
 ```
 
 The key under `confluence-publications` is the destination ID managed by the plugin. The record is written only after the page content and all referenced attachments succeed.
@@ -126,7 +166,7 @@ Legacy `confluence-page-id` and `confluence-url` fields remain readable. They ar
 
 ## Safety model
 
-Before creating or changing pages, the plugin validates all selected notes, titles, page IDs, images, destination snapshots, and existing page ownership. Published pages receive the `obsidian-confluence-publisher` content property containing the schema version, destination ID, and source note path. Existing pages are updated only when their location and ownership match. A human-authored page without that property, including one with the same title, is left untouched and reported as a conflict.
+Before creating or changing pages, the plugin validates all selected notes, titles, page IDs, images, destination snapshots, and existing page ownership. Published pages receive the `obsidian-confluence-publisher` content property containing the schema version, destination ID, and source note path. Existing pages are updated only when their location and ownership match. A human-authored page without that property, including one with the same title, is left untouched and reported as a conflict. The only exception is a page you name and confirm in the overwrite command.
 
 Publishing then runs in two stages:
 

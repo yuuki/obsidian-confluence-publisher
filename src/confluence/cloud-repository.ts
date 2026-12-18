@@ -162,6 +162,20 @@ export class ConfluenceCloudRepository extends ConfluenceRepository {
     });
   }
 
+  async deletePageOwnership(pageId: string, signal: AbortSignal): Promise<void> {
+    // v2 deletes a property by its own ID, not by key.
+    const property = await this.fetchOwnershipProperty(pageId, signal);
+    if (property === undefined) return;
+    if (typeof property.id !== 'string' || property.id.length === 0) {
+      throw new Error('Confluence returned an invalid content property response.');
+    }
+    await this.transport.requestEmpty({
+      method: 'DELETE',
+      path: `/api/v2/pages/${encodeURIComponent(pageId)}/properties/${encodeURIComponent(property.id)}`,
+      signal,
+    });
+  }
+
   /**
    * Moves the page to the trash, then tries to purge it so rolled-back placeholders do
    * not accumulate there. Purging needs space admin permission and may hit the rollback
@@ -229,6 +243,14 @@ export class ConfluenceCloudRepository extends ConfluenceRepository {
     pageId: string,
     signal: AbortSignal,
   ): Promise<PageOwnership | null> {
+    const property = await this.fetchOwnershipProperty(pageId, signal);
+    return property === undefined ? null : parseOwnershipProperty(pageId, property);
+  }
+
+  private async fetchOwnershipProperty(
+    pageId: string,
+    signal: AbortSignal,
+  ): Promise<Record<string, unknown> | undefined> {
     const query = new URLSearchParams({ key: PAGE_OWNERSHIP_PROPERTY });
     let response: unknown;
     try {
@@ -238,12 +260,11 @@ export class ConfluenceCloudRepository extends ConfluenceRepository {
         signal,
       });
     } catch (error) {
-      if (error instanceof TransportError && error.status === 404) return null;
+      if (error instanceof TransportError && error.status === 404) return undefined;
       throw error;
     }
     const collection = cloudCollection(response, isRecord, 'content property');
-    const property = collection.results.find((item) => item.key === PAGE_OWNERSHIP_PROPERTY);
-    return property === undefined ? null : parseOwnershipProperty(pageId, property);
+    return collection.results.find((item) => item.key === PAGE_OWNERSHIP_PROPERTY);
   }
 
   private async spaceIdForKey(spaceKey: string, signal: AbortSignal): Promise<string> {

@@ -2,6 +2,7 @@ import { convertMarkdown } from './converter/storage-renderer';
 import {
 	normalizeBaseUrl,
 	isSamePublicationDestination,
+	publicationTitle,
 	type Destination,
 	type DestinationSnapshot,
 	type PublicationPlanResult,
@@ -17,6 +18,11 @@ import {
 	readPublication,
 } from './domain/publication-metadata';
 import { buildPublicationPlan, validatePublicationPlanInput } from './domain/publication-planner';
+import {
+	planOverwrite,
+	type OverwriteTarget,
+	type PageReference,
+} from './domain/overwrite-target';
 import type { ConfluencePublisherSettings } from './domain/settings';
 import {
 	resolveNoteTitle,
@@ -32,11 +38,11 @@ export type ProgressEvent =
 	| { type: 'planned'; total: number }
 	| { type: 'page-created'; title: string }
 	| { type: 'attachment-created' | 'attachment-updated'; title: string; filename: string }
-	| { type: 'page-updated'; title: string }
+	| { type: 'page-updated'; title: string; pageUrl: string }
 	| {
 		type: 'failed';
 		title: string | null;
-		phase: 'preflight' | 'page-resolution' | 'content-update';
+		phase: 'preflight' | 'page-resolution' | 'content-update' | 'metadata-write';
 		error: string;
 	}
 	| { type: 'cancelled'; succeeded: number; failed: number }
@@ -59,6 +65,18 @@ export interface CleanupSignal {
 export interface PublishOptions {
 	mainPath?: string;
 	outgoingChildPaths?: ReadonlySet<string>;
+	/** Replaces this reviewed page with the single selected note instead of resolving one. */
+	overwrite?: OverwriteTarget;
+}
+
+export interface OverwriteReview extends OverwriteTarget {
+	title: string;
+	pageUrl: string;
+}
+
+interface OverwriteClaim {
+	pageId: string;
+	ownership: PageOwnership;
 }
 
 interface PreparedPage {
@@ -71,6 +89,26 @@ interface PreparedPage {
 export class Publisher {
 	constructor(private readonly dependencies: PublisherDependencies) {}
 
+	/** Resolves and checks the page a user wants to overwrite. Performs no remote writes. */
+	async inspectOverwrite(
+		file: NoteFileRef,
+		destination: Destination,
+		reference: PageReference,
+		signal: AbortSignal,
+	): Promise<OverwriteReview> {
+		const prepared = await this.prepareCandidates([file], destination, signal);
+		if ('failures' in prepared) throw new Error(prepared.failures.map((failure) => failure.error).join('\n'));
+		const [note] = prepared.candidates;
+		const baseUrl = this.dependencies.settings.confluenceUrl;
+		const { page } = await this.planOverwrite(note, destination, reference, signal);
+		return {
+			pageId: page.id,
+			version: page.version,
+			title: page.title,
+			pageUrl: pageUrl(baseUrl, page.id, page.webui),
+		};
+	}
+
 	async *publish(
 		files: NoteFileRef[],
 		destination: Destination,
@@ -79,6 +117,8 @@ export class Publisher {
 	): AsyncGenerator<ProgressEvent> {
 		let succeeded = 0;
 		let failed = 0;
+		// Set while an overwritten page is claimed but its body has not been replaced.
+		let claim: OverwriteClaim | null = null;
 
 		try {
 			signal.throwIfAborted();
@@ -98,10 +138,15 @@ export class Publisher {
 				return;
 			}
 
-			const childPaths = options.outgoingChildPaths ?? new Set<string>();
+			const { overwrite } = options;
+			if (overwrite !== undefined && prepared.candidates.length !== 1) {
+				throw new Error('Select exactly one note to overwrite a page.');
+			}
+			const childPaths = (overwrite ? undefined : options.outgoingChildPaths) ?? new Set<string>();
 			const childCandidates = prepared.candidates.filter((candidate) => childPaths.has(candidate.path));
 			const preservedChildCandidates = prepared.candidates.filter((candidate) =>
-				!childPaths.has(candidate.path)
+				overwrite === undefined
+				&& !childPaths.has(candidate.path)
 				&& candidate.publication?.destinationParentPageId !== undefined
 				&& candidate.publication.parentPageId !== candidate.publication.destinationParentPageId,
 			);
@@ -126,13 +171,17 @@ export class Publisher {
 				return;
 			}
 
-			const plan = await buildPublicationPlan({
-				baseUrl: this.dependencies.settings.confluenceUrl,
-				destination,
-				notes: initialCandidates,
-				repository: this.dependencies.repository,
-				signal,
-			});
+			const plan: PublicationPlanResult = overwrite !== undefined
+				? (await this.planOverwrite(
+					initialCandidates[0], destination, { pageId: overwrite.pageId }, signal, overwrite.version,
+				)).plan
+				: await buildPublicationPlan({
+					baseUrl: this.dependencies.settings.confluenceUrl,
+					destination,
+					notes: initialCandidates,
+					repository: this.dependencies.repository,
+					signal,
+				});
 			if (!plan.ok) {
 				for (const issue of plan.issues) {
 					yield {
@@ -155,6 +204,19 @@ export class Publisher {
 					return;
 				}
 				plan.pages.push(...childPlan.pages);
+			}
+
+			const mainPage = plan.pages.find((page) => page.note.path === options.mainPath);
+			const misplaced = await this.findMisplacedChildren(childCandidates, mainPage?.pageId ?? null, signal);
+			if (misplaced.length > 0) {
+				for (const child of misplaced) {
+					yield {
+						type: 'failed', title: child.path, phase: 'preflight',
+						error: 'This note is already published under another parent page. Publish it without the child-page option to update it in place.',
+					};
+				}
+				yield completeEvent(files.length, 0);
+				return;
 			}
 
 			const pageTitles = await this.loadPublishedPageTitles(
@@ -231,11 +293,15 @@ export class Publisher {
 				if (planned.claimOwnership) {
 					try {
 						signal.throwIfAborted();
+						// Set before the request: a timed-out request may still have been applied.
+						if (overwrite !== undefined) claim = { pageId, ownership };
 						await this.dependencies.repository.setPageOwnership(pageId, ownership, signal);
 					} catch (error) {
 						if (isAbort(error)) throw error;
+						const remaining = claim === null ? null : await this.releaseClaim(claim);
+						claim = null;
 						failed++;
-						yield resolutionFailure(planned.note.title, error);
+						yield resolutionFailure(planned.note.title, withRemainingClaim(error, remaining));
 						yield completeEvent(files.length, succeeded);
 						return;
 					}
@@ -253,7 +319,7 @@ export class Publisher {
 				}
 			}
 
-			for (const item of resolved) pageTitles.set(item.planned.note.path, item.planned.note.title);
+			for (const item of resolved) pageTitles.set(item.planned.note.path, item.planned.title);
 			for (const item of resolved) {
 				signal.throwIfAborted();
 				try {
@@ -293,38 +359,65 @@ export class Publisher {
 					signal.throwIfAborted();
 					const current = await this.dependencies.repository.getPage(item.pageId, signal);
 					if (current === null) throw new Error(`Page ${item.pageId} disappeared.`);
+					if (overwrite !== undefined) assertStillReviewed(current, overwrite, item.planned, plan.snapshot);
 					signal.throwIfAborted();
+					// Decide again from the fresh page, which may have been renamed since planning.
+					const { note } = item.planned;
+					const title = overwrite !== undefined ? current.title : publicationTitle(note, current);
 					await this.dependencies.repository.updatePage(
 						item.pageId,
-						item.planned.note.title,
+						title,
 						conversion.storage,
 						current.version,
 						signal,
 					);
+					claim = null;
 					const record: PublicationRecord = {
 						...plan.snapshot,
 						parentPageId: item.planned.parentPageId ?? plan.snapshot.parentPageId,
 						destinationParentPageId: plan.snapshot.parentPageId,
 						pageId: item.pageId,
-						pageUrl: pageUrl(plan.snapshot.baseUrl, item.pageId, current.webui ?? item.webui),
+						// A title-based webui link from before a rename can point to the wrong page.
+						pageUrl: pageUrl(plan.snapshot.baseUrl, item.pageId,
+							current.title === title ? current.webui ?? item.webui : null),
+						// For a kept Confluence title, keep the old value so the rename stays detectable.
+						// An overwrite drops it: a stale value could match and rename the page next time.
+						pageTitle: title === note.title ? title
+							: overwrite !== undefined ? undefined : note.publication?.pageTitle,
 					};
-					await this.dependencies.notes.writePublication(item.file, record);
+					try {
+						await this.dependencies.notes.writePublication(item.file, record);
+					} catch (error) {
+						failed++;
+						yield {
+							type: 'failed', title: item.planned.note.title,
+							phase: 'metadata-write', error: errorMessage(error),
+						};
+						continue;
+					}
 					succeeded++;
-					yield { type: 'page-updated', title: item.planned.note.title };
+					yield { type: 'page-updated', title, pageUrl: record.pageUrl };
 				} catch (error) {
 					if (isAbort(error)) throw error;
+					const remaining = claim === null ? null : await this.releaseClaim(claim);
+					claim = null;
 					failed++;
 					yield {
 						type: 'failed',
 						title: item.planned.note.title,
 						phase: 'content-update',
-						error: errorMessage(error),
+						error: errorMessage(withRemainingClaim(error, remaining)),
 					};
 				}
 			}
 
 			yield completeEvent(files.length, succeeded);
 		} catch (error) {
+			const remaining = claim === null ? null : await this.releaseClaim(claim);
+			if (remaining !== null) {
+				failed++;
+				yield { type: 'failed', title: null, phase: 'page-resolution', error: remaining };
+			}
 			if (isAbort(error)) {
 				yield { type: 'cancelled', succeeded, failed };
 				return;
@@ -332,6 +425,68 @@ export class Publisher {
 			failed++;
 			yield { type: 'failed', title: null, phase: 'preflight', error: errorMessage(error) };
 			yield completeEvent(files.length, succeeded);
+		}
+	}
+
+	private async planOverwrite(
+		note: NoteCandidate,
+		destination: Destination,
+		reference: PageReference,
+		signal: AbortSignal,
+		expectedVersion?: number,
+	): ReturnType<typeof planOverwrite> {
+		const result = await planOverwrite({
+			baseUrl: this.dependencies.settings.confluenceUrl,
+			destination, note, reference, signal, expectedVersion,
+			repository: this.dependencies.repository,
+		});
+		// Legacy records leave no ownership property on the page, so check the vault as well.
+		const others = (await this.dependencies.notes.findNotesForPage(result.page.id, result.plan.snapshot))
+			.filter((path) => path !== note.path);
+		signal.throwIfAborted();
+		if (others.length > 0) {
+			throw new Error(`Page "${result.page.title}" is already recorded in the note "${others.join('", "')}".`);
+		}
+		return result;
+	}
+
+	/**
+	 * Finds children whose existing page is not under the main page. Without this check the
+	 * child plan would reject them only after the main page had been created.
+	 */
+	private async findMisplacedChildren(
+		children: NoteCandidate[],
+		mainPageId: string | null,
+		signal: AbortSignal,
+	): Promise<NoteCandidate[]> {
+		const misplaced: NoteCandidate[] = [];
+		for (const child of children) {
+			const savedPageId = child.publication?.pageId ?? child.legacyPublication?.pageId;
+			if (savedPageId === undefined) continue;
+			signal.throwIfAborted();
+			const page = await this.dependencies.repository.getPage(savedPageId, signal);
+			if (page !== null && page.parentPageId !== mainPageId) misplaced.push(child);
+		}
+		return misplaced;
+	}
+
+	/**
+	 * Undoes the claim of an overwrite that did not replace the page body, so the page is not
+	 * left managed by a note that has no record of it. Returns a message if the claim remains.
+	 */
+	private async releaseClaim(claim: OverwriteClaim): Promise<string | null> {
+		const cleanup = createCleanupSignal();
+		const { repository } = this.dependencies;
+		try {
+			const page = await repository.getPage(claim.pageId, cleanup.signal);
+			if (page !== null && sameOwnership(page.ownership, claim.ownership)) {
+				await repository.deletePageOwnership(claim.pageId, cleanup.signal);
+			}
+			return null;
+		} catch (error) {
+			return `Page ${claim.pageId} is still marked as managed by this note (${errorMessage(error)}). Run the overwrite command again to finish or retry.`;
+		} finally {
+			cleanup.dispose();
 		}
 	}
 
@@ -438,6 +593,35 @@ export class Publisher {
 			cleanup.dispose();
 		}
 	}
+}
+
+/** The reviewed version is also sent as the base of the update, so Confluence rejects later edits. */
+function assertStillReviewed(
+	page: ResolvedPage,
+	reviewed: OverwriteTarget,
+	planned: PlannedPage,
+	snapshot: DestinationSnapshot,
+): void {
+	if (
+		page.version !== reviewed.version
+		|| page.spaceKey !== snapshot.spaceKey
+		|| page.parentPageId !== (planned.parentPageId ?? snapshot.parentPageId)
+		|| !sameOwnership(page.ownership, {
+			schemaVersion: 1, destinationId: snapshot.destinationId, sourcePath: planned.note.path,
+		})
+	) {
+		throw new Error(`Page "${page.title}" was edited or moved while publishing. Its body was not replaced. Review the page again.`);
+	}
+}
+
+function sameOwnership(left: PageOwnership | null, right: PageOwnership): boolean {
+	return left?.schemaVersion === right.schemaVersion
+		&& left.destinationId === right.destinationId
+		&& left.sourcePath === right.sourcePath;
+}
+
+function withRemainingClaim(error: unknown, remaining: string | null): unknown {
+	return remaining === null ? error : new Error(`${errorMessage(error)} ${remaining}`);
 }
 
 function isPublishedPage(

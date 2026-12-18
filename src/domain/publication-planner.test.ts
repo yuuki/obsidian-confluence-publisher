@@ -149,6 +149,8 @@ describe('buildPublicationPlan local preflight', () => {
 				legacyPublication: legacyPublication('shared'),
 			}),
 			note({ path: 'c.md', publication: mismatched }),
+			note({ path: 'd.md', title: 'Duplicate' }),
+			note({ path: 'e.md', title: 'Duplicate' }),
 		];
 
 		const result = await buildPublicationPlan({
@@ -168,7 +170,7 @@ describe('buildPublicationPlan local preflight', () => {
 			'unresolved-image',
 			'destination-mismatch',
 		]));
-		expect(result.issues.filter((issue) => issue.code === 'duplicate-title').map((issue) => issue.path)).toEqual(['a.md', 'b.md']);
+		expect(result.issues.filter((issue) => issue.code === 'duplicate-title').map((issue) => issue.path)).toEqual(['d.md', 'e.md']);
 		expect(result.issues.filter((issue) => issue.code === 'duplicate-page-id').map((issue) => issue.path)).toEqual(['a.md', 'b.md']);
 		expect(result.issues).toContainEqual(expect.objectContaining({
 			code: 'unresolved-image',
@@ -177,6 +179,48 @@ describe('buildPublicationPlan local preflight', () => {
 		}));
 		expect(getPage).not.toHaveBeenCalled();
 		expect(findPagesByTitle).not.toHaveBeenCalled();
+	});
+});
+
+describe('buildPublicationPlan titles', () => {
+	const saved = (path: string, pageId: string, title: string, pageTitle?: string) =>
+		note({ path, title, publication: { ...publication(pageId), ...(pageTitle === undefined ? {} : { pageTitle }) } });
+	const remote = (pages: Record<string, [path: string, title: string]>) => lookup({
+		getPage: async (id) => pages[id] ? page({
+			id, title: pages[id][1],
+			ownership: { schemaVersion: 1, destinationId: 'dest-1', sourcePath: pages[id][0] },
+		}) : null,
+	}).repository;
+
+	it.each([
+		['follows a renamed note', 'New', 'Old', 'Old', 'New'],
+		['keeps a title changed in Confluence', 'Old', 'Old', 'Manual', 'Manual'],
+		['keeps the Confluence title when both changed', 'New', 'Old', 'Manual', 'Manual'],
+		['keeps the Confluence title when the last title is unknown', 'New', undefined, 'Old', 'Old'],
+	])('%s', async (_case, noteTitle, lastTitle, pageTitle, expected) => {
+		const result = await build([saved('a.md', '100', noteTitle, lastTitle)], remote({ 100: ['a.md', pageTitle] }));
+
+		expect(result).toMatchObject({ ok: true, pages: [{ pageId: '100', title: expected }] });
+	});
+
+	it('allows equal note titles when one page was renamed in Confluence', async () => {
+		const result = await build(
+			[saved('a.md', '100', 'Plan', 'Plan'), saved('b.md', '101', 'Plan', 'Plan')],
+			remote({ 100: ['a.md', 'Plan A'], 101: ['b.md', 'Plan'] }),
+		);
+
+		expect(result).toMatchObject({ ok: true, pages: [{ title: 'Plan A' }, { title: 'Plan' }] });
+	});
+
+	it('rejects published pages that would end up with the same title', async () => {
+		const result = await build(
+			[saved('a.md', '100', 'Plan', 'A'), saved('b.md', '101', 'Plan', 'B')],
+			remote({ 100: ['a.md', 'A'], 101: ['b.md', 'B'] }),
+		);
+
+		expect(result).toMatchObject({ ok: false, issues: [
+			{ code: 'duplicate-title', path: 'a.md' }, { code: 'duplicate-title', path: 'b.md' },
+		] });
 	});
 });
 
@@ -199,7 +243,7 @@ describe('buildPublicationPlan remote resolution', () => {
 				spaceKey: 'DOC',
 				parentPageId: '42',
 			},
-			pages: [{ note: candidate, pageId: '201', operation: 'update', migrateLegacy: false, claimOwnership: false }],
+			pages: [{ note: candidate, title: 'Note', pageId: '201', operation: 'update', migrateLegacy: false, claimOwnership: false }],
 		});
 		expect(getPage).toHaveBeenCalledWith('stale', expect.any(AbortSignal));
 		expect(findPagesByTitle).toHaveBeenCalledWith('DOC', 'Note', expect.any(AbortSignal));
@@ -215,7 +259,7 @@ describe('buildPublicationPlan remote resolution', () => {
 		expect(result.ok).toBe(true);
 		if (!result.ok) throw new Error('expected a plan');
 		expect(result.pages).toEqual([
-			{ note: candidate, pageId: '202', operation: 'update', migrateLegacy: false, claimOwnership: false },
+			{ note: candidate, title: 'Note', pageId: '202', operation: 'update', migrateLegacy: false, claimOwnership: false },
 		]);
 		expect(getPage).not.toHaveBeenCalled();
 		expect(findPagesByTitle).toHaveBeenCalledOnce();
@@ -234,7 +278,7 @@ describe('buildPublicationPlan remote resolution', () => {
 		expect(result.ok).toBe(true);
 		if (!result.ok) throw new Error('expected a plan');
 		expect(result.pages).toEqual([
-			{ note: candidate, pageId: '203', operation: 'update', migrateLegacy: true, claimOwnership: false },
+			{ note: candidate, title: 'Note', pageId: '203', operation: 'update', migrateLegacy: true, claimOwnership: false },
 		]);
 	});
 
@@ -247,7 +291,7 @@ describe('buildPublicationPlan remote resolution', () => {
 		expect(result.ok).toBe(true);
 		if (!result.ok) throw new Error('expected a plan');
 		expect(result.pages).toEqual([
-			{ note: candidate, pageId: null, operation: 'create', migrateLegacy: false, claimOwnership: false },
+			{ note: candidate, title: 'Note', pageId: null, operation: 'create', migrateLegacy: false, claimOwnership: false },
 		]);
 	});
 
@@ -280,7 +324,7 @@ describe('buildPublicationPlan remote resolution', () => {
 		expect(result.ok).toBe(true);
 		if (!result.ok) throw new Error('expected a plan');
 		expect(result.pages).toEqual([
-			{ note: candidate, pageId: '100', operation: 'update', migrateLegacy: true, claimOwnership: true },
+			{ note: candidate, title: 'Note', pageId: '100', operation: 'update', migrateLegacy: true, claimOwnership: true },
 		]);
 		expect(findPagesByTitle).not.toHaveBeenCalled();
 	});
@@ -296,6 +340,7 @@ describe('buildPublicationPlan remote resolution', () => {
 		expect(result.pages[0]).toEqual({
 			note: candidate,
 			pageId: '100',
+			title: 'Note',
 			operation: 'update',
 			migrateLegacy: true,
 			claimOwnership: false,
@@ -313,6 +358,7 @@ describe('buildPublicationPlan remote resolution', () => {
 		expect(result.pages[0]).toEqual({
 			note: candidate,
 			pageId: '100',
+			title: 'Note',
 			operation: 'update',
 			migrateLegacy: false,
 			claimOwnership: false,
@@ -443,7 +489,7 @@ describe('buildPublicationPlan remote resolution', () => {
 				spaceKey: 'DOC',
 				parentPageId: '42',
 			},
-			pages: [{ note: candidate, pageId: '100', operation: 'update', migrateLegacy: true, claimOwnership: true }],
+			pages: [{ note: candidate, title: 'Note', pageId: '100', operation: 'update', migrateLegacy: true, claimOwnership: true }],
 		});
 		expect(getPage).toHaveBeenCalledOnce();
 		expect(findPagesByTitle).not.toHaveBeenCalled();

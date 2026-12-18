@@ -35,6 +35,10 @@ export class ConfluenceRepository implements PublishRepository {
       throw error;
     }
     if (!isPageResponse(response)) throw new Error('Confluence returned an invalid page response.');
+    // v1 serves blog posts, comments, and attachments from the same endpoint.
+    if (response.type !== undefined && response.type !== 'page') {
+      throw new Error(`Confluence content ${pageId} is a ${response.type}, not a page.`);
+    }
     const ownership = await this.fetchOwnership(pageId, signal);
     return resolvePage(response, ownership);
   }
@@ -118,6 +122,14 @@ export class ConfluenceRepository implements PublishRepository {
       path: `/rest/api/content/${encodeURIComponent(pageId)}/property`,
       body: JSON.stringify({ key: PAGE_OWNERSHIP_PROPERTY, value: ownership }),
       headers: { 'Content-Type': 'application/json' },
+      signal,
+    });
+  }
+
+  async deletePageOwnership(pageId: string, signal: AbortSignal): Promise<void> {
+    await this.transport.requestEmpty({
+      method: 'DELETE',
+      path: `/rest/api/content/${encodeURIComponent(pageId)}/property/${encodeURIComponent(PAGE_OWNERSHIP_PROPERTY)}`,
       signal,
     });
   }
@@ -345,6 +357,7 @@ function isPageResponse(value: unknown): value is ConfluencePageResponse {
     || typeof value.version.number !== 'number'
     || !Number.isSafeInteger(value.version.number)
   ) return false;
+  if (value.type !== undefined && typeof value.type !== 'string') return false;
   if (value.space !== undefined && (!isRecord(value.space) || typeof value.space.key !== 'string')) return false;
   if (value.ancestors !== undefined && (
     !Array.isArray(value.ancestors)
