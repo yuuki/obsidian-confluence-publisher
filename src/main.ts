@@ -1,25 +1,26 @@
 import { randomUUID } from 'crypto';
-import { Notice, Plugin, TFile } from 'obsidian';
+import { Notice, Plugin, type TFile } from 'obsidian';
 import {
 	ConfluencePublisherSettings,
 	ConfluenceDestination,
 	DEFAULT_SETTINGS,
 	ConfluenceSettingTab,
 } from './settings';
+import { parsePageReference } from './domain/overwrite-target';
 import { loadMigratedSettings } from './domain/settings';
 import { validateDestination, validatePublishFiles } from './domain/validation';
 import { FileSelectModal, type FileSelection } from './ui/file-select-modal';
 import { DestinationSelectModal } from './ui/destination-select-modal';
 import { ProgressModal } from './ui/progress-modal';
+import { OverwriteTargetModal } from './ui/overwrite-target-modal';
+import { PublishReviewModal, type PublishReview } from './ui/publish-review-modal';
 import { Publisher } from './publisher';
-import { ObsidianNoteRepository, type NoteFileRef } from './obsidian/note-repository';
-import {
-	createConfluenceConnection,
-	type ConfluenceConnection,
-} from './confluence/connection-factory';
+import { ObsidianNoteRepository } from './obsidian/note-repository';
+import { createConfluenceConnection } from './confluence/connection-factory';
 
 export default class ConfluencePublisherPlugin extends Plugin {
 	settings: ConfluencePublisherSettings = DEFAULT_SETTINGS;
+	private preparingReview = false;
 	private activePublish: AbortController | null = null;
 
 	async onload(): Promise<void> {
@@ -30,9 +31,10 @@ export default class ConfluencePublisherPlugin extends Plugin {
 			id: 'publish-selected',
 			name: 'Publish selected notes to Confluence',
 			callback: () => {
-				new FileSelectModal(this.app, (selection) =>
-					this.selectDestinationAndPublish(selection),
-				).open();
+				const picker = new FileSelectModal(this.app, (selection) =>
+					this.selectDestination(dest => this.reviewPublish(dest, selection, picker)),
+				);
+				picker.open();
 			},
 		});
 
@@ -42,7 +44,24 @@ export default class ConfluencePublisherPlugin extends Plugin {
 			checkCallback: (checking) => {
 				const file = this.app.workspace.getActiveFile();
 				if (file === null || file.extension.toLowerCase() !== 'md') return false;
-				if (!checking) this.selectDestinationAndPublish({ files: [file], mainFile: file, outgoingChildPaths: new Set() });
+				if (!checking) this.selectDestination(dest => this.reviewPublish(dest, {
+					files: [file], mainFile: file, outgoingChildPaths: new Set(),
+				}));
+				return true;
+			},
+		});
+
+		this.addCommand({
+			id: 'overwrite-existing',
+			name: 'Overwrite existing Confluence page with current note',
+			checkCallback: (checking) => {
+				const file = this.app.workspace.getActiveFile();
+				if (file === null || file.extension.toLowerCase() !== 'md') return false;
+				if (!checking) this.selectDestination((dest) => {
+					const picker: OverwriteTargetModal = new OverwriteTargetModal(this.app, file.path, dest, (reference, signal) =>
+						this.reviewOverwrite(dest, file, reference, picker, signal));
+					picker.open();
+				});
 				return true;
 			},
 		});
@@ -50,9 +69,7 @@ export default class ConfluencePublisherPlugin extends Plugin {
 		this.addCommand({
 			id: 'update-published',
 			name: 'Update already published notes',
-			callback: () => this.selectDestination((destination) => {
-				void this.updatePublished(destination);
-			}),
+			callback: () => this.selectDestination(dest => this.reviewPublish(dest)),
 		});
 	}
 
@@ -63,15 +80,6 @@ export default class ConfluencePublisherPlugin extends Plugin {
 			randomUUID,
 			(settings) => this.saveData(settings),
 		);
-	}
-
-	private selectDestinationAndPublish(selection: FileSelection): void {
-		const { files } = selection;
-		if (files.length === 0) {
-			new Notice('No files selected.');
-			return;
-		}
-		this.selectDestination((destination) => this.runPublish(files, destination, selection));
 	}
 
 	private selectDestination(onChoose: (destination: ConfluenceDestination) => void): void {
@@ -93,58 +101,104 @@ export default class ConfluencePublisherPlugin extends Plugin {
 		new DestinationSelectModal(this.app, destinations, onChoose).open();
 	}
 
-	private async updatePublished(destination: ConfluenceDestination): Promise<void> {
+	private async reviewPublish(
+		target: ConfluenceDestination,
+		selection?: FileSelection,
+		picker?: FileSelectModal,
+	): Promise<void> {
+		if (this.preparingReview || this.activePublish) {
+			new Notice('A Confluence publish is already in progress.');
+			return;
+		}
+		this.preparingReview = true;
 		try {
-			const notes = new ObsidianNoteRepository(this.app);
-			const files = await notes.listPublicationCandidates(destination.id);
-			if (files.length === 0) {
+			const destination = { ...target };
+			const errors = validateDestination(destination);
+			if (selection) errors.push(...validatePublishFiles(selection.files));
+			if (errors.length) {
+				new Notice(errors.join('\n'));
+				return;
+			}
+			const { siteUrl, notes, publisher } = this.createPublisher();
+			const options = {
+				mainPath: selection?.mainFile?.path,
+				outgoingChildPaths: selection?.outgoingChildPaths,
+			};
+			const files = await notes.prepareReview(destination.id, selection?.files);
+			if (picker && !picker.containerEl.isConnected) return;
+			if (!files.length) {
 				new Notice('No notes are published to this destination.');
 				return;
 			}
-			await this.runPublish(files, destination);
+			const review = { site: siteUrl, destination, files, options, canGoBack: !!picker };
+			new PublishReviewModal(this.app, review, () => {
+				picker?.close();
+				void this.runPublish(review, publisher);
+			}).open();
 		} catch (error) {
-			new Notice(`Unable to scan published notes: ${error instanceof Error ? error.message : String(error)}`);
+			new Notice(error instanceof Error ? error.message : String(error));
+		} finally {
+			this.preparingReview = false;
 		}
 	}
 
+	/** Throws a user-facing error, which the page input dialog shows next to the input. */
+	private async reviewOverwrite(
+		target: ConfluenceDestination,
+		file: TFile,
+		input: string,
+		picker: OverwriteTargetModal,
+		signal: AbortSignal,
+	): Promise<void> {
+		if (this.preparingReview || this.activePublish) {
+			throw new Error('A Confluence publish is already in progress.');
+		}
+		this.preparingReview = true;
+		try {
+			const destination = { ...target };
+			const { siteUrl, notes, publisher } = this.createPublisher();
+			const reference = parsePageReference(input, siteUrl);
+			const files = await notes.prepareReview(destination.id, [file]);
+			const overwrite = await publisher.inspectOverwrite(files[0], destination, reference, signal);
+			if (signal.aborted) return;
+			const options = { overwrite: { pageId: overwrite.pageId, version: overwrite.version } };
+			const review = { site: siteUrl, destination, files, options, canGoBack: true, overwrite };
+			new PublishReviewModal(this.app, review, () => {
+				picker.close();
+				void this.runPublish(review, publisher);
+			}).open();
+		} finally {
+			this.preparingReview = false;
+		}
+	}
+
+	private createPublisher() {
+		const { siteUrl, repository } = createConfluenceConnection(this.settings);
+		const notes = new ObsidianNoteRepository(this.app);
+		const publisher = new Publisher({
+			notes,
+			repository,
+			// Publication records and page links use the site URL, never the API gateway.
+			settings: { ...this.settings, confluenceUrl: siteUrl },
+		});
+		return { siteUrl, notes, publisher };
+	}
+
 	private async runPublish(
-		files: NoteFileRef[],
-		destination: ConfluenceDestination,
-		selection?: FileSelection,
+		{ files, destination, options }: PublishReview,
+		publisher: Publisher,
 	): Promise<void> {
 		if (this.activePublish !== null) {
 			new Notice('A Confluence publish is already running.');
 			return;
 		}
-
-		const errors = [
-			...validateDestination(destination),
-			...validatePublishFiles(files),
-		];
-		if (errors.length > 0) {
-			new Notice(errors.join('\n'));
-			return;
-		}
-
-		let connection: ConfluenceConnection;
-		try {
-			connection = createConfluenceConnection(this.settings);
-		} catch (error) {
-			new Notice(error instanceof Error ? error.message : String(error));
-			return;
-		}
-
 		const controller = new AbortController();
 		this.activePublish = controller;
 		const progressModal = new ProgressModal(this.app, () => controller.abort());
 		progressModal.open();
 
 		try {
-			const publisher = this.createPublisher(connection);
-			for await (const event of publisher.publish(files, destination, controller.signal, {
-				mainPath: selection?.mainFile?.path,
-				outgoingChildPaths: selection?.outgoingChildPaths,
-			})) {
+			for await (const event of publisher.publish(files, destination, controller.signal, options)) {
 				progressModal.handleEvent(event);
 			}
 		} catch (error) {
@@ -157,14 +211,5 @@ export default class ConfluencePublisherPlugin extends Plugin {
 		} finally {
 			this.activePublish = null;
 		}
-	}
-
-	private createPublisher(connection: ConfluenceConnection): Publisher {
-		return new Publisher({
-			notes: new ObsidianNoteRepository(this.app),
-			repository: connection.repository,
-			// Publication records and page links use the site URL, never the API gateway.
-			settings: { ...this.settings, confluenceUrl: connection.siteUrl },
-		});
 	}
 }

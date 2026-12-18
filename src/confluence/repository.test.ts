@@ -188,6 +188,26 @@ describe('ConfluenceRepository', () => {
     });
   });
 
+  it.each(['blogpost', 'comment', 'attachment'])('refuses a %s served by the generic content endpoint', async (type) => {
+    const transport = fakeTransport([{
+      id: '9', type, title: 'X', space: { key: 'DOC' }, ancestors: [{ id: '42' }], version: { number: 1 },
+    }]);
+
+    await expect(new ConfluenceRepository(transport).getPage('9', signal())).rejects.toThrow(`is a ${type}, not a page`);
+    expect(transport.requestJson).toHaveBeenCalledTimes(1);
+  });
+
+  it('deletes only the ownership property', async () => {
+    const transport = fakeTransport([]);
+    const requestSignal = signal();
+
+    await new ConfluenceRepository(transport).deletePageOwnership('p', requestSignal);
+
+    expect(transport.requestEmpty).toHaveBeenCalledExactlyOnceWith({
+      method: 'DELETE', path: '/rest/api/content/p/property/obsidian-confluence-publisher', signal: requestSignal,
+    });
+  });
+
   it('propagates an ownership property conflict without issuing an overwrite', async () => {
     const conflict = new TransportError('http', 'conflict', 409);
     const transport = fakeTransport([conflict]);
