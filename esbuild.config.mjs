@@ -6,7 +6,7 @@ const prod = process.argv[2] === "production";
 const context = await esbuild.context({
   entryPoints: ["src/main.ts"],
   bundle: true,
-  external: ["obsidian", "electron", "https", "http", "crypto"],
+  external: ["obsidian", "electron", "https", "http", "crypto", "child_process"],
   format: "cjs",
   target: "es2018",
   logLevel: "info",

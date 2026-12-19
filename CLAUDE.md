@@ -18,7 +18,7 @@ After building, reload Obsidian (`Ctrl/Cmd+R`) to load the new bundle.
 
 ## Product boundary
 
-This is a desktop-only Obsidian plugin for Confluence Server/Data Center (REST API v1) and Confluence Cloud (REST API v2, plus the v1 attachment upload endpoints that v2 lacks). The `deployment` setting selects the repository implementation. It outputs one committed `main.js` bundle and relies on Node.js `http`, `https`, and `crypto`, which are externalized by esbuild. Mobile Obsidian is outside scope.
+This is a desktop-only Obsidian plugin for Confluence Server/Data Center (REST API v1) and Confluence Cloud (REST API v2, plus the v1 attachment upload endpoints that v2 lacks). The `deployment` setting selects the repository implementation. It outputs one committed `main.js` bundle and relies on Node.js `http`, `https`, `crypto`, and `child_process` (1Password CLI only), which are externalized by esbuild. Mobile Obsidian is outside scope.
 
 ## Architecture
 
@@ -35,6 +35,7 @@ src/domain/             src/converter/
   publication-metadata.ts attachment-name.ts
   publication-planner.ts
   overwrite-target.ts
+  credentials.ts
   validation.ts
         |              |
         +-------+------+
@@ -77,11 +78,13 @@ Partial publishes load destination-matching publication records from the vault s
 
 `src/confluence/cloud-repository.ts` extends the Server/DC repository for Confluence Cloud. Most v1 content endpoints are deprecated on Cloud, so it uses REST API v2 for page lookup/create/update/delete, title search, ownership properties, and attachment listing, and inherits the v1 attachment upload path because v2 has no upload endpoint. v2 identifies spaces by ID, so the repository resolves and caches space key ↔ space ID; the domain keeps using space keys. v2 `_links.next` already contains the `/wiki` context path, which is stripped before the transport prefixes it again; absolute next links are accepted only for the configured origin. Pages whose v2 `status` is not `current` are reported as missing, because a v2 PUT with `status: current` restores a trashed or archived page without writing its body. `deletePage` (rollback only) trashes the page and then attempts a best-effort purge.
 
-`src/domain/connection.ts` derives the site base URL, which identifies publications and builds page links, (any Cloud URL is reduced to `<origin>/wiki`, so a bare site URL, the `/wiki` URL, and a pasted page URL yield the same publication identity) and the Authorization header (Cloud always uses Basic Auth with the separate `cloudEmail` and `cloudApiToken` settings, never the Server/DC `username`/`password`). With `cloudTokenType: 'scoped'`, `apiBaseUrl` sends requests to the Atlassian API gateway (`https://api.atlassian.com/ex/confluence/<cloudId>/wiki`) because scoped tokens are rejected on the site URL; the site URL remains the publication identity. `cloudIdSite` binds the Cloud ID to the site origin it was detected or typed for; `apiBaseUrl` refuses a mismatch so a stale Cloud ID can never route writes to another site. `siteBaseUrl` rejects the `api.atlassian.com` gateway as a site URL. `src/confluence/cloud-id.ts` fills in the Cloud ID from the public `/_edge/tenant_info` endpoint only when the user presses Detect; publishing never depends on it.
+`src/domain/connection.ts` derives the site base URL, which identifies publications and builds page links, (any Cloud URL is reduced to `<origin>/wiki`, so a bare site URL, the `/wiki` URL, and a pasted page URL yield the same publication identity) and the Authorization header (Cloud always uses Basic Auth with `cloudEmail` and the `cloudApiToken` secret, never the Server/DC `username`/`password`). With `cloudTokenType: 'scoped'`, `apiBaseUrl` sends requests to the Atlassian API gateway (`https://api.atlassian.com/ex/confluence/<cloudId>/wiki`) because scoped tokens are rejected on the site URL; the site URL remains the publication identity. `cloudIdSite` binds the Cloud ID to the site origin it was detected or typed for; `apiBaseUrl` refuses a mismatch so a stale Cloud ID can never route writes to another site. `siteBaseUrl` rejects the `api.atlassian.com` gateway as a site URL. `src/confluence/cloud-id.ts` fills in the Cloud ID from the public `/_edge/tenant_info` endpoint only when the user presses Detect; publishing never depends on it.
 
 `src/confluence/connection-factory.ts` turns settings into `{ siteUrl, requestUrl, repository }` and validates everything before a request is possible. `main.ts` calls it before opening the progress dialog and passes `siteUrl` (never `requestUrl`) to the Publisher; `connection-factory.test.ts` pins that identity across token types.
 
 `ConfluenceCloudRepository` receives both URLs: it accepts pagination links from either origin and strips either context path (gateway path first, then `/wiki`).
+
+`src/domain/credentials.ts` and `src/credentials/` handle secrets. Settings store only `secrets[kind]` locations: a Keychain name and a 1Password reference. Never add a setting that holds a secret value, and never log or show one; 1Password errors use stderr because stdout can contain the secret. `requiredSecret` picks the one secret a connection needs, and `createConfluenceConnection` reads it last, from a settings snapshot, because reading can prompt the user and settings may change meanwhile. `readSecret` does not fall back between stores. `movePlaintextSecrets` migrates the `token`, `password`, and `cloudApiToken` fields of v0.4.1 and earlier. Obsidian saves the Keychain asynchronously and answers reads from memory, so a read-back in the same session proves nothing: a plaintext value is deleted only when the Keychain returns it under a name not written since Obsidian started. Never delete a plaintext value that differs from every Keychain secret. `minAppVersion` is 1.11.5 because earlier Keychain versions were not encrypted on disk.
 
 `src/confluence/transport.ts` accepts HTTPS and loopback-only HTTP, never follows redirects, applies a 30-second default timeout and `AbortSignal`, limits response size, and validates HTTP status, content type, and JSON. Keep authentication construction outside the transport; diagnostics must not expose credentials.
 

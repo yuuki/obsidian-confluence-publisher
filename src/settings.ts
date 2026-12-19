@@ -1,8 +1,16 @@
 import { labelDialog } from './ui/dialog';
 import { randomUUID } from 'crypto';
-import { App, Modal, Notice, PluginSettingTab, Setting, Plugin } from 'obsidian';
+import { App, Modal, Notice, PluginSettingTab, SecretComponent, Setting, Plugin } from 'obsidian';
 import { detectCloudId } from './confluence/cloud-id';
+import { readSecret, SECRET_LABELS } from './credentials/secret-reader';
 import { cloudSiteOrigin, siteBaseUrl } from './domain/connection';
+import {
+	isOnePasswordAccount,
+	isSecretReference,
+	plaintextSecrets,
+	type CredentialStore,
+	type SecretKind,
+} from './domain/credentials';
 import type { Destination } from './domain/publication';
 import type {
 	CloudTokenType,
@@ -205,6 +213,7 @@ export class ConfluenceSettingTab extends PluginSettingTab {
 
 	private addAuthSection(containerEl: HTMLElement): void {
 		containerEl.createEl('h3', { text: 'Authentication' });
+		this.addCredentialStoreSettings(containerEl);
 
 		if (this.plugin.settings.deployment === 'cloud') {
 			this.authContainerEl = containerEl.createDiv();
@@ -233,6 +242,121 @@ export class ConfluenceSettingTab extends PluginSettingTab {
 		this.renderAuthFields();
 	}
 
+	private addCredentialStoreSettings(containerEl: HTMLElement): void {
+		const { settings } = this.plugin;
+		const onePassword = settings.credentialStore === '1password';
+		new Setting(containerEl)
+			.setName('Credential storage')
+			.setDesc(onePassword
+				? 'Credentials stay in 1Password and are read with the 1Password CLI each time you publish.'
+				: 'Credentials are kept in the Obsidian Keychain on this device. Other plugins in this vault can read them. On Linux, they are encrypted only if a keyring is available.')
+			.addDropdown((dropdown) =>
+				dropdown
+					.addOption('keychain', 'Obsidian Keychain')
+					.addOption('1password', '1Password')
+					.setValue(settings.credentialStore)
+					.onChange(async (value) => {
+						settings.credentialStore = value as CredentialStore;
+						await this.plugin.saveData(settings);
+						this.display();
+					}),
+			);
+		this.addPlaintextWarning(containerEl);
+		if (!onePassword) return;
+		const account = new Setting(containerEl).setName('1Password account (optional)');
+		const describe = (valid: boolean): void => {
+			account.setDesc(valid
+				? 'Sign-in address or account ID. Needed only if you use several accounts with the 1Password CLI.'
+				: 'Enter a sign-in address such as my.1password.com, or an account ID. This value is not saved.');
+		};
+		describe(true);
+		account
+			.addText((text) =>
+				text
+					.setPlaceholder('my.1password.com')
+					.setValue(settings.onePasswordAccount)
+					.onChange(async (value) => {
+						const entered = value.trim();
+						const valid = entered === '' || isOnePasswordAccount(entered);
+						describe(valid);
+						if (!valid) return;
+						settings.onePasswordAccount = entered;
+						await this.plugin.saveData(settings);
+					}),
+			);
+	}
+
+	private addPlaintextWarning(containerEl: HTMLElement): void {
+		const { settings } = this.plugin;
+		const kinds = plaintextSecrets(settings);
+		if (kinds.length === 0) return;
+		new Setting(containerEl)
+			.setName('Unencrypted credentials remain')
+			.setDesc(`The plugin settings file still contains: ${kinds.map((kind) => SECRET_LABELS[kind]).join(', ')}. Restart Obsidian to finish moving them to the Keychain, or delete them here if you have them elsewhere.`)
+			.addButton((button) =>
+				button
+					.setButtonText('Delete unencrypted copies')
+					.setClass('mod-warning')
+					.onClick(async () => {
+						for (const kind of kinds) delete (settings as unknown as Record<string, unknown>)[kind];
+						await this.plugin.saveData(settings);
+						this.display();
+					}),
+			);
+	}
+
+	private addSecretField(containerEl: HTMLElement, kind: SecretKind, name: string, description: string): void {
+		const { settings } = this.plugin;
+		const location = settings.secrets[kind];
+		const setting = new Setting(containerEl).setName(name);
+		if (settings.credentialStore === 'keychain') {
+			setting
+				.setDesc(`${description} Select it from the Keychain, or add it there.`)
+				.addComponent((el) => new SecretComponent(this.app, el)
+					.setValue(location.keychain)
+					.onChange(async (value) => {
+						location.keychain = value ?? '';
+						await this.plugin.saveData(settings);
+					}));
+			return;
+		}
+
+		const describe = (valid: boolean): void => {
+			setting.setDesc(valid
+				? `${description} Enter its 1Password secret reference, not the credential itself.`
+				: 'Enter a secret reference such as op://Work/Confluence/token, not the credential itself. This value is not saved, and the last valid reference stays in use.');
+		};
+		describe(true);
+		setting
+			.addText((text) =>
+				text
+					.setPlaceholder('op://Work/Confluence/token')
+					.setValue(location.onePassword)
+					.onChange(async (value) => {
+						const reference = value.trim();
+						const valid = reference === '' || isSecretReference(reference);
+						describe(valid);
+						// A credential pasted here by mistake must not reach the settings file.
+						if (!valid) return;
+						location.onePassword = reference;
+						await this.plugin.saveData(settings);
+					}),
+			)
+			.addButton((button) =>
+				button.setButtonText('Test').onClick(async () => {
+					button.setDisabled(true).setButtonText('Testing…');
+					try {
+						await readSecret(settings, kind, () => this.app.secretStorage);
+						new Notice(`1Password returned your ${SECRET_LABELS[kind]}.`);
+					} catch (error) {
+						new Notice(error instanceof Error ? error.message : String(error));
+					} finally {
+						button.setDisabled(false).setButtonText('Test');
+					}
+				}),
+			);
+	}
+
 	private renderAuthFields(): void {
 		if (!this.authContainerEl) {
 			return;
@@ -240,21 +364,10 @@ export class ConfluenceSettingTab extends PluginSettingTab {
 		this.authContainerEl.empty();
 
 		if (this.plugin.settings.authType === 'pat') {
-			new Setting(this.authContainerEl)
-				.setName('Personal Access Token')
-				.setDesc(
-					'Generate a PAT in your Confluence profile settings',
-				)
-				.addText((text) => {
-					text.inputEl.type = 'password';
-					text.inputEl.autocomplete = 'off';
-					text.setPlaceholder('Enter your PAT')
-						.setValue(this.plugin.settings.token)
-						.onChange(async (value) => {
-							this.plugin.settings.token = value;
-							await this.plugin.saveData(this.plugin.settings);
-						});
-				});
+			this.addSecretField(
+				this.authContainerEl, 'token', 'Personal Access Token',
+				'Generate a PAT in your Confluence profile settings.',
+			);
 		} else {
 			new Setting(this.authContainerEl)
 				.setName('Username')
@@ -269,19 +382,7 @@ export class ConfluenceSettingTab extends PluginSettingTab {
 						}),
 				);
 
-			new Setting(this.authContainerEl)
-				.setName('Password')
-				.setDesc('Your Confluence password')
-				.addText((text) => {
-					text.inputEl.type = 'password';
-					text.inputEl.autocomplete = 'off';
-					text.setPlaceholder('Enter your password')
-						.setValue(this.plugin.settings.password)
-						.onChange(async (value) => {
-							this.plugin.settings.password = value;
-							await this.plugin.saveData(this.plugin.settings);
-						});
-				});
+			this.addSecretField(this.authContainerEl, 'password', 'Password', 'Your Confluence password.');
 		}
 	}
 
@@ -317,19 +418,10 @@ export class ConfluenceSettingTab extends PluginSettingTab {
 					}),
 			);
 
-		new Setting(containerEl)
-			.setName('API token')
-			.setDesc('Create one at id.atlassian.com → Security → API tokens')
-			.addText((text) => {
-				text.inputEl.type = 'password';
-				text.inputEl.autocomplete = 'off';
-				text.setPlaceholder('Enter your API token')
-					.setValue(this.plugin.settings.cloudApiToken)
-					.onChange(async (value) => {
-						this.plugin.settings.cloudApiToken = value.trim();
-						await this.plugin.saveData(this.plugin.settings);
-					});
-			});
+		this.addSecretField(
+			containerEl, 'cloudApiToken', 'API token',
+			'Create one at id.atlassian.com → Security → API tokens.',
+		);
 
 		if (this.plugin.settings.cloudTokenType === 'scoped') this.renderCloudIdField(containerEl);
 	}

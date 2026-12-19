@@ -6,8 +6,11 @@ import {
 	DEFAULT_SETTINGS,
 	ConfluenceSettingTab,
 } from './settings';
+import { siteBaseUrl } from './domain/connection';
+import type { PlaintextMigration, SecretKind } from './domain/credentials';
 import { parsePageReference } from './domain/overwrite-target';
 import { loadMigratedSettings } from './domain/settings';
+import { readSecret, SECRET_LABELS } from './credentials/secret-reader';
 import { validateDestination, validatePublishFiles } from './domain/validation';
 import { FileSelectModal, type FileSelection } from './ui/file-select-modal';
 import { DestinationSelectModal } from './ui/destination-select-modal';
@@ -17,6 +20,17 @@ import { PublishReviewModal, type PublishReview } from './ui/publish-review-moda
 import { Publisher } from './publisher';
 import { ObsidianNoteRepository } from './obsidian/note-repository';
 import { createConfluenceConnection } from './confluence/connection-factory';
+
+const KEYCHAIN_WRITES = Symbol.for('confluence-publisher.keychain-writes');
+
+/**
+ * Names of the secrets written since Obsidian started. Kept on the window because module state
+ * is lost when only the plugin is reloaded, while the Keychain is still answering from memory.
+ */
+function keychainWrites(): Set<string> {
+	const holder = globalThis as { [KEYCHAIN_WRITES]?: Set<string> };
+	return holder[KEYCHAIN_WRITES] ??= new Set();
+}
 
 export default class ConfluencePublisherPlugin extends Plugin {
 	settings: ConfluencePublisherSettings = DEFAULT_SETTINGS;
@@ -75,11 +89,28 @@ export default class ConfluencePublisherPlugin extends Plugin {
 
 	private async loadSettings(): Promise<void> {
 		const data = await this.loadData();
-		this.settings = await loadMigratedSettings(
+		const { settings, migration } = await loadMigratedSettings(
 			data,
 			randomUUID,
 			(settings) => this.saveData(settings),
+			() => this.app.secretStorage,
+			keychainWrites(),
 		);
+		this.settings = settings;
+		this.reportMigration(migration);
+	}
+
+	private reportMigration({ failed, pending, conflicts }: PlaintextMigration): void {
+		const labels = (kinds: SecretKind[]) => kinds.map((kind) => SECRET_LABELS[kind]).join(', ');
+		if (failed.length > 0) {
+			new Notice(`Confluence Publisher could not copy these credentials to the Obsidian Keychain: ${labels(failed)}. They remain unencrypted in the plugin settings. Restart Obsidian to try again.`, 0);
+		}
+		if (pending.length > 0) {
+			new Notice(`Confluence Publisher copied these credentials to the Obsidian Keychain: ${labels(pending)}. Restart Obsidian to finish. The unencrypted copy is deleted once the Keychain is confirmed to have saved them.`, 0);
+		}
+		for (const { kind, name } of conflicts) {
+			new Notice(`The plugin settings contained a different ${SECRET_LABELS[kind]} than the selected Keychain secret. It was saved in the Keychain as "${name}". Check which one is current in the plugin settings.`, 0);
+		}
 	}
 
 	private selectDestination(onChoose: (destination: ConfluenceDestination) => void): void {
@@ -119,7 +150,7 @@ export default class ConfluencePublisherPlugin extends Plugin {
 				new Notice(errors.join('\n'));
 				return;
 			}
-			const { siteUrl, notes, publisher } = this.createPublisher();
+			const { siteUrl, notes, publisher } = await this.createPublisher();
 			const options = {
 				mainPath: selection?.mainFile?.path,
 				outgoingChildPaths: selection?.outgoingChildPaths,
@@ -156,8 +187,10 @@ export default class ConfluencePublisherPlugin extends Plugin {
 		this.preparingReview = true;
 		try {
 			const destination = { ...target };
-			const { siteUrl, notes, publisher } = this.createPublisher();
-			const reference = parsePageReference(input, siteUrl);
+			// Check the input first: reading the credential can prompt the user.
+			const reference = parsePageReference(input, siteBaseUrl(this.settings));
+			const { siteUrl, notes, publisher } = await this.createPublisher(signal);
+			signal.throwIfAborted();
 			const files = await notes.prepareReview(destination.id, [file]);
 			const overwrite = await publisher.inspectOverwrite(files[0], destination, reference, signal);
 			if (signal.aborted) return;
@@ -172,16 +205,28 @@ export default class ConfluencePublisherPlugin extends Plugin {
 		}
 	}
 
-	private createPublisher() {
-		const { siteUrl, repository } = createConfluenceConnection(this.settings);
-		const notes = new ObsidianNoteRepository(this.app);
-		const publisher = new Publisher({
-			notes,
-			repository,
-			// Publication records and page links use the site URL, never the API gateway.
-			settings: { ...this.settings, confluenceUrl: siteUrl },
-		});
-		return { siteUrl, notes, publisher };
+	private async createPublisher(signal?: AbortSignal) {
+		// Settings can change while 1Password waits for approval. Using one snapshot keeps the
+		// secret, the URL, and the deployment it belongs to together.
+		const settings = structuredClone(this.settings);
+		const waiting = settings.credentialStore === '1password'
+			? new Notice('Reading the Confluence credential from 1Password…', 0)
+			: null;
+		try {
+			const { siteUrl, repository } = await createConfluenceConnection(
+				settings, (kind) => readSecret(settings, kind, () => this.app.secretStorage, signal),
+			);
+			const notes = new ObsidianNoteRepository(this.app);
+			const publisher = new Publisher({
+				notes,
+				repository,
+				// Publication records and page links use the site URL, never the API gateway.
+				settings: { ...settings, confluenceUrl: siteUrl },
+			});
+			return { siteUrl, notes, publisher };
+		} finally {
+			waiting?.hide();
+		}
 	}
 
 	private async runPublish(

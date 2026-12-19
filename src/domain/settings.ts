@@ -1,4 +1,13 @@
 import type { Destination } from './publication';
+import {
+	emptySecretLocations,
+	movePlaintextSecrets,
+	SECRET_KINDS,
+	type CredentialStore,
+	type Keychain,
+	type PlaintextMigration,
+	type SecretLocations,
+} from './credentials';
 
 export type ConfluenceDeployment = 'datacenter' | 'cloud';
 export type CloudTokenType = 'classic' | 'scoped';
@@ -8,11 +17,13 @@ export interface ConfluencePublisherSettings {
 	confluenceUrl: string;
 	destinations: Destination[];
 	authType: 'pat' | 'basic';
-	token: string;
 	username: string;
-	password: string;
 	cloudEmail: string;
-	cloudApiToken: string;
+	credentialStore: CredentialStore;
+	/** Where each secret is kept. Settings must never contain a secret value. */
+	secrets: SecretLocations;
+	/** Sign-in address or ID passed to the 1Password CLI. Empty uses its default account. */
+	onePasswordAccount: string;
 	cloudTokenType: CloudTokenType;
 	cloudId: string;
 	/** Site origin the Cloud ID belongs to; a Cloud ID is never used for another site. */
@@ -26,11 +37,11 @@ export const DEFAULT_SETTINGS: ConfluencePublisherSettings = {
 	confluenceUrl: '',
 	destinations: [],
 	authType: 'pat',
-	token: '',
 	username: '',
-	password: '',
 	cloudEmail: '',
-	cloudApiToken: '',
+	credentialStore: 'keychain',
+	secrets: emptySecretLocations(),
+	onePasswordAccount: '',
 	cloudTokenType: 'classic',
 	cloudId: '',
 	cloudIdSite: '',
@@ -94,11 +105,13 @@ export function migrateSettings(
 		? source.deployment
 		: DEFAULT_SETTINGS.deployment;
 	const confluenceUrl = normalizeStringSetting(source.confluenceUrl, DEFAULT_SETTINGS.confluenceUrl);
-	const token = normalizeStringSetting(source.token, DEFAULT_SETTINGS.token);
 	const username = normalizeStringSetting(source.username, DEFAULT_SETTINGS.username);
-	const password = normalizeStringSetting(source.password, DEFAULT_SETTINGS.password);
 	const cloudEmail = normalizeStringSetting(source.cloudEmail, DEFAULT_SETTINGS.cloudEmail);
-	const cloudApiToken = normalizeStringSetting(source.cloudApiToken, DEFAULT_SETTINGS.cloudApiToken);
+	const credentialStore = source.credentialStore === 'keychain' || source.credentialStore === '1password'
+		? source.credentialStore
+		: DEFAULT_SETTINGS.credentialStore;
+	const onePasswordAccount = normalizeStringSetting(source.onePasswordAccount, DEFAULT_SETTINGS.onePasswordAccount);
+	const secrets = normalizeSecretLocations(source.secrets);
 	const cloudTokenType = source.cloudTokenType === 'classic' || source.cloudTokenType === 'scoped'
 		? source.cloudTokenType
 		: DEFAULT_SETTINGS.cloudTokenType;
@@ -117,11 +130,11 @@ export function migrateSettings(
 		source.deployment !== deployment
 		|| source.confluenceUrl !== confluenceUrl
 		|| source.authType !== authType
-		|| source.token !== token
 		|| source.username !== username
-		|| source.password !== password
 		|| source.cloudEmail !== cloudEmail
-		|| source.cloudApiToken !== cloudApiToken
+		|| source.credentialStore !== credentialStore
+		|| source.onePasswordAccount !== onePasswordAccount
+		|| JSON.stringify(source.secrets) !== JSON.stringify(secrets)
 		|| source.cloudTokenType !== cloudTokenType
 		|| source.cloudId !== cloudId
 		|| source.cloudIdSite !== cloudIdSite
@@ -136,11 +149,11 @@ export function migrateSettings(
 		confluenceUrl,
 		destinations,
 		authType,
-		token,
 		username,
-		password,
 		cloudEmail,
-		cloudApiToken,
+		credentialStore,
+		secrets,
+		onePasswordAccount,
 		cloudTokenType,
 		cloudId,
 		cloudIdSite,
@@ -158,10 +171,24 @@ export async function loadMigratedSettings(
 	data: unknown,
 	createId: () => string,
 	save: (settings: ConfluencePublisherSettings) => Promise<void>,
-): Promise<ConfluencePublisherSettings> {
-	const migration = migrateSettings(data, createId);
-	if (migration.changed) await save(migration.settings);
-	return migration.settings;
+	keychain: () => Keychain,
+	writtenSecrets: Set<string>,
+): Promise<{ settings: ConfluencePublisherSettings; migration: PlaintextMigration }> {
+	const { settings, changed } = migrateSettings(data, createId);
+	const migration = movePlaintextSecrets(settings, keychain, writtenSecrets);
+	if (changed || migration.changed) await save(settings);
+	return { settings, migration };
+}
+
+function normalizeSecretLocations(value: unknown): SecretLocations {
+	const source = isRecord(value) ? value : {};
+	const locations = emptySecretLocations();
+	for (const kind of SECRET_KINDS) {
+		const location = isRecord(source[kind]) ? source[kind] : {};
+		locations[kind].keychain = normalizeStringSetting(location.keychain, '');
+		locations[kind].onePassword = normalizeStringSetting(location.onePassword, '');
+	}
+	return locations;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -92,6 +92,19 @@ Settings migration normalizes malformed persisted values into an editable state.
 - **Match only by base URL, space, and parent.** Those values are editable and do not distinguish a replacement destination from an intentionally new one.
 - **Trust legacy metadata immediately.** Old frontmatter does not contain the complete destination snapshot, so automatic trust could claim a page outside the selected destination.
 
+## Credential storage
+
+Settings contain only the location of a secret: a name in the Obsidian Keychain or a 1Password reference. The settings file lives in the vault, where sync, backups, and version control copy it, so it must not contain the secret itself. A missing secret is an error and never falls back to another store, because a silent fallback would hide where the credential comes from.
+
+The Keychain is the default because it needs no other software. Obsidian shares it among all plugins in a vault, so it does not protect against a malicious plugin. 1Password narrows the exposure to the time of use and is read through its CLI without a shell. Neither store hides the credential from code running in the same process while a publish is in progress.
+
+Plaintext credentials from v0.4.1 and earlier are moved in two sessions. The first copies them to the Keychain. Obsidian saves the Keychain asynchronously and answers reads from memory, so the copy is trusted, and the plaintext deleted, only after Obsidian has restarted and the Keychain returns the same value. A plaintext value that differs from the selected secret may be the newer one, for example after a downgrade, so it is kept under its own name and the user decides.
+
+### Rejected alternatives
+
+- **Encrypt the settings file with a key kept by the plugin.** Anyone who can read the settings file can also read the key.
+- **Keep the plaintext field as a fallback.** A failed or forgotten migration would go unnoticed.
+
 ## Remote ownership
 
 Managed Confluence pages carry the content property `obsidian-confluence-publisher`. Its value contains a schema version, destination ID, and source vault path. A page is considered owned only when the property is well formed and all fields match the current publication candidate.

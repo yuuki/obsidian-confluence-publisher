@@ -1,9 +1,10 @@
+import type { SecretKind } from './credentials';
 import type { ConfluencePublisherSettings } from './settings';
 
 type ConnectionSettings = Pick<
 	ConfluencePublisherSettings,
-	| 'deployment' | 'confluenceUrl' | 'authType' | 'token' | 'username' | 'password'
-	| 'cloudEmail' | 'cloudApiToken' | 'cloudTokenType' | 'cloudId' | 'cloudIdSite'
+	| 'deployment' | 'confluenceUrl' | 'authType' | 'username'
+	| 'cloudEmail' | 'cloudTokenType' | 'cloudId' | 'cloudIdSite'
 >;
 
 export const ATLASSIAN_API_GATEWAY = 'https://api.atlassian.com';
@@ -104,33 +105,35 @@ export function effectiveBaseUrl(settings: Pick<ConnectionSettings, 'deployment'
 }
 
 /**
- * Builds the Authorization header value.
+ * Names the one secret the configured authentication needs, or throws when the account name
+ * that goes with it is missing. Each kind has its own storage location, so switching the
+ * deployment never sends a Server/Data Center password to Cloud.
+ */
+export function requiredSecret(settings: ConnectionSettings): SecretKind {
+	if (settings.deployment === 'cloud') {
+		if (settings.cloudEmail.trim() === '') {
+			throw new Error('Please set your Atlassian account email in settings.');
+		}
+		return 'cloudApiToken';
+	}
+	if (settings.authType === 'pat') return 'token';
+	if (settings.username === '') throw new Error('Please set your username in settings.');
+	return 'password';
+}
+
+/**
+ * Builds the Authorization header value from the secret named by {@link requiredSecret}.
  *
  * Server/Data Center accepts a Personal Access Token as a Bearer token or Basic Auth.
- * Confluence Cloud accepts only Basic Auth with the Atlassian account email and an API
- * token, so Cloud ignores `authType` and uses its own credential fields. Keeping them
- * separate from the Server/DC fields prevents a Server/DC password from being sent to
- * Cloud after the deployment is switched.
+ * Confluence Cloud accepts only Basic Auth with the Atlassian account email and an API token.
  */
-export function authorizationHeader(settings: ConnectionSettings): string {
-	if (settings.deployment === 'cloud') {
-		const email = settings.cloudEmail.trim();
-		const apiToken = settings.cloudApiToken.trim();
-		if (email.length === 0 || apiToken.length === 0) {
-			throw new Error('Please set your Atlassian account email and API token in settings.');
-		}
-		return basic(email, apiToken);
-	}
-	if (settings.authType === 'pat') {
-		if (settings.token.length === 0) {
-			throw new Error('Please set your Personal Access Token in settings.');
-		}
-		return `Bearer ${settings.token}`;
-	}
-	if (settings.username.length === 0 || settings.password.length === 0) {
-		throw new Error('Please set username and password in settings.');
-	}
-	return basic(settings.username, settings.password);
+export function authorizationHeader(settings: ConnectionSettings, secret: string): string {
+	const kind = requiredSecret(settings);
+	// Pasted tokens often end with a line break. A password is used exactly as stored.
+	const value = kind === 'password' ? secret : secret.trim();
+	if (value === '') throw new Error('The stored credential is empty.');
+	if (kind === 'token') return `Bearer ${value}`;
+	return basic(kind === 'cloudApiToken' ? settings.cloudEmail.trim() : settings.username, value);
 }
 
 function basic(username: string, password: string): string {
