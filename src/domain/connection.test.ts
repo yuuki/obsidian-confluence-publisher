@@ -5,6 +5,7 @@ import {
 	cloudSiteOrigin,
 	effectiveBaseUrl,
 	isValidCloudId,
+	requiredSecret,
 	siteBaseUrl,
 } from './connection';
 import { DEFAULT_SETTINGS } from './settings';
@@ -37,40 +38,29 @@ describe('effectiveBaseUrl', () => {
 	});
 });
 
-describe('authorizationHeader', () => {
-	const credentials = {
-		...DEFAULT_SETTINGS,
-		token: 'pat',
-		username: 'dc-user',
-		password: 'dc-password',
-		cloudEmail: 'me@example.com',
-		cloudApiToken: 'api-token',
-	};
+describe('requiredSecret and authorizationHeader', () => {
+	const account = { ...DEFAULT_SETTINGS, username: 'dc-user', cloudEmail: ' me@example.com ' };
+	const basic = (value: string) => `Basic ${Buffer.from(value).toString('base64')}`;
 
-	it('uses the Cloud email and API token even when PAT is selected', () => {
-		const header = authorizationHeader({ ...credentials, deployment: 'cloud', authType: 'pat' });
+	it.each([
+		['Cloud, even when PAT is selected', { deployment: 'cloud', authType: 'pat' }, 'cloudApiToken', basic('me@example.com:secret')],
+		['a Server/DC token', { deployment: 'datacenter', authType: 'pat' }, 'token', 'Bearer secret'],
+		['Server/DC Basic Auth', { deployment: 'datacenter', authType: 'basic' }, 'password', basic('dc-user: secret\n')],
+	] as const)('selects the secret and header for %s', (_case, override, kind, header) => {
+		const settings = { ...account, ...override };
 
-		expect(header).toBe(`Basic ${Buffer.from('me@example.com:api-token').toString('base64')}`);
+		expect(requiredSecret(settings)).toBe(kind);
+		// Tokens are trimmed; a password keeps its whitespace.
+		expect(authorizationHeader(settings, ' secret\n')).toBe(header);
 	});
 
-	it('never sends Server/DC Basic credentials to Cloud', () => {
-		expect(() => authorizationHeader({
-			...credentials, deployment: 'cloud', cloudEmail: '', cloudApiToken: '',
-		})).toThrow('email and API token');
+	it('requires the account name that belongs to the secret', () => {
+		expect(() => requiredSecret({ ...account, deployment: 'cloud', cloudEmail: ' ' })).toThrow('account email');
+		expect(() => requiredSecret({ ...account, authType: 'basic', username: '' })).toThrow('username');
 	});
 
-	it('trims pasted Cloud credentials', () => {
-		const header = authorizationHeader({
-			...credentials, deployment: 'cloud', cloudEmail: ' me@example.com ', cloudApiToken: 'api-token\n',
-		});
-
-		expect(header).toBe(`Basic ${Buffer.from('me@example.com:api-token').toString('base64')}`);
-	});
-
-	it('keeps Server/Data Center PAT and Basic Auth', () => {
-		expect(authorizationHeader({ ...credentials, deployment: 'datacenter', authType: 'pat' })).toBe('Bearer pat');
-		expect(authorizationHeader({ ...credentials, deployment: 'datacenter', authType: 'basic' }))
-			.toBe(`Basic ${Buffer.from('dc-user:dc-password').toString('base64')}`);
+	it('rejects a blank token', () => {
+		expect(() => authorizationHeader(account, ' \n')).toThrow('empty');
 	});
 });
 

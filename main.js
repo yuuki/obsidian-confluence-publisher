@@ -131,25 +131,23 @@ function effectiveBaseUrl(settings) {
   if (url.username || url.password || url.search || url.hash || url.origin === "null") return trimmed;
   return `${url.origin}/wiki`;
 }
-function authorizationHeader(settings) {
+function requiredSecret(settings) {
   if (settings.deployment === "cloud") {
-    const email = settings.cloudEmail.trim();
-    const apiToken = settings.cloudApiToken.trim();
-    if (email.length === 0 || apiToken.length === 0) {
-      throw new Error("Please set your Atlassian account email and API token in settings.");
+    if (settings.cloudEmail.trim() === "") {
+      throw new Error("Please set your Atlassian account email in settings.");
     }
-    return basic(email, apiToken);
+    return "cloudApiToken";
   }
-  if (settings.authType === "pat") {
-    if (settings.token.length === 0) {
-      throw new Error("Please set your Personal Access Token in settings.");
-    }
-    return `Bearer ${settings.token}`;
-  }
-  if (settings.username.length === 0 || settings.password.length === 0) {
-    throw new Error("Please set username and password in settings.");
-  }
-  return basic(settings.username, settings.password);
+  if (settings.authType === "pat") return "token";
+  if (settings.username === "") throw new Error("Please set your username in settings.");
+  return "password";
+}
+function authorizationHeader(settings, secret) {
+  const kind = requiredSecret(settings);
+  const value = kind === "password" ? secret : secret.trim();
+  if (value === "") throw new Error("The stored credential is empty.");
+  if (kind === "token") return `Bearer ${value}`;
+  return basic(kind === "cloudApiToken" ? settings.cloudEmail.trim() : settings.username, value);
 }
 function basic(username, password) {
   return `Basic ${Buffer.from(`${username}:${password}`).toString("base64")}`;
@@ -500,6 +498,128 @@ function describeTenantInfoError(error, origin) {
   }
 }
 
+// src/credentials/one-password.ts
+var import_child_process = require("child_process");
+
+// src/domain/credentials.ts
+var SECRET_KINDS = ["token", "password", "cloudApiToken"];
+var KEYCHAIN_NAMES = {
+  token: "confluence-publisher-token",
+  password: "confluence-publisher-password",
+  cloudApiToken: "confluence-publisher-cloud-api-token"
+};
+function emptySecretLocations() {
+  return {
+    token: { keychain: "", onePassword: "" },
+    password: { keychain: "", onePassword: "" },
+    cloudApiToken: { keychain: "", onePassword: "" }
+  };
+}
+function isSecretReference(value) {
+  return /^op:\/\/[^/\s][^/]*(?:\/[^/]+){2,3}$/.test(value) && !/[\x00-\x1f\x7f]/.test(value);
+}
+function movePlaintextSecrets(settings, keychain) {
+  const source = settings;
+  const failed = [];
+  let changed = false;
+  for (const kind of SECRET_KINDS) {
+    if (!(kind in source)) continue;
+    const value = source[kind];
+    if (typeof value === "string" && value !== "") {
+      try {
+        settings.secrets[kind].keychain = storeSecret(
+          keychain(),
+          settings.secrets[kind].keychain,
+          KEYCHAIN_NAMES[kind],
+          value
+        );
+      } catch (e) {
+        failed.push(kind);
+        continue;
+      }
+    }
+    delete source[kind];
+    changed = true;
+  }
+  return { changed, failed };
+}
+function storeSecret(keychain, selected, defaultName, value) {
+  if (selected !== "" && keychain.getSecret(selected)) return selected;
+  const base = selected || defaultName;
+  for (let suffix = 1; suffix <= 100; suffix++) {
+    const name = suffix === 1 ? base : `${base}-${suffix}`;
+    const existing = keychain.getSecret(name);
+    if (existing && existing !== value) continue;
+    if (existing !== value) keychain.setSecret(name, value);
+    if (keychain.getSecret(name) !== value) throw new Error("The Keychain did not keep the secret.");
+    return name;
+  }
+  throw new Error("No free Keychain name was found.");
+}
+
+// src/credentials/one-password.ts
+var TIMEOUT_MS = 6e4;
+var MAX_OUTPUT_BYTES = 64 * 1024;
+var EXTRA_PATHS = ["/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin"];
+function readOnePassword(reference, account, run = import_child_process.execFile) {
+  if (!isSecretReference(reference)) {
+    return Promise.reject(new Error("The 1Password reference must look like op://vault/item/field."));
+  }
+  const args = ["read", "--no-newline", ...account === "" ? [] : [`--account=${account}`], reference];
+  return new Promise((resolve, reject) => {
+    var _a4;
+    const child = run("op", args, {
+      env: commandEnvironment(),
+      timeout: TIMEOUT_MS,
+      maxBuffer: MAX_OUTPUT_BYTES,
+      windowsHide: true
+    }, (error, stdout, stderr) => {
+      if (error !== null) reject(new Error(describeFailure(error, stderr)));
+      else if (stdout === "") reject(new Error("1Password returned an empty value for the reference."));
+      else resolve(stdout);
+    });
+    (_a4 = child.stdin) == null ? void 0 : _a4.end();
+  });
+}
+function commandEnvironment() {
+  if (process.platform === "win32") return process.env;
+  const path = [process.env.PATH, ...EXTRA_PATHS].filter(Boolean).join(":");
+  return { ...process.env, PATH: path };
+}
+function describeFailure(error, stderr) {
+  if (error.code === "ENOENT") {
+    return 'The 1Password CLI (op) was not found. Install it and turn on "Integrate with 1Password CLI" in the 1Password app.';
+  }
+  if (error.killed) return "1Password did not respond in time. Approve the 1Password prompt and try again.";
+  const detail = stderr.trim().split("\n")[0].slice(0, 300);
+  return `1Password could not read the secret${detail ? `: ${detail}` : "."}`;
+}
+
+// src/credentials/secret-reader.ts
+var SECRET_LABELS = {
+  token: "Personal Access Token",
+  password: "password",
+  cloudApiToken: "API token"
+};
+async function readSecret(settings, kind, keychain, fromOnePassword = readOnePassword) {
+  const label = SECRET_LABELS[kind];
+  const location = settings.secrets[kind];
+  if (settings.credentialStore === "1password") {
+    if (location.onePassword === "") {
+      throw new Error(`Please set the 1Password reference for your ${label} in settings.`);
+    }
+    return fromOnePassword(location.onePassword, settings.onePasswordAccount);
+  }
+  if (location.keychain === "") throw new Error(`Please select your ${label} in settings.`);
+  const secret = keychain().getSecret(location.keychain);
+  if (!secret) {
+    throw new Error(
+      `The secret "${location.keychain}" is not in the Obsidian Keychain on this device. Add it in Settings \u2192 Keychain, or select another one.`
+    );
+  }
+  return secret;
+}
+
 // src/domain/validation.ts
 function validateDestination(destination) {
   const value = isRecord(destination) ? destination : {};
@@ -526,11 +646,11 @@ var DEFAULT_SETTINGS = {
   confluenceUrl: "",
   destinations: [],
   authType: "pat",
-  token: "",
   username: "",
-  password: "",
   cloudEmail: "",
-  cloudApiToken: "",
+  credentialStore: "keychain",
+  secrets: emptySecretLocations(),
+  onePasswordAccount: "",
   cloudTokenType: "classic",
   cloudId: "",
   cloudIdSite: "",
@@ -567,18 +687,18 @@ function migrateSettings(data, createId) {
   if (hasValidatedLegacyPair) changed = true;
   const deployment = source.deployment === "datacenter" || source.deployment === "cloud" ? source.deployment : DEFAULT_SETTINGS.deployment;
   const confluenceUrl = normalizeStringSetting(source.confluenceUrl, DEFAULT_SETTINGS.confluenceUrl);
-  const token = normalizeStringSetting(source.token, DEFAULT_SETTINGS.token);
   const username = normalizeStringSetting(source.username, DEFAULT_SETTINGS.username);
-  const password = normalizeStringSetting(source.password, DEFAULT_SETTINGS.password);
   const cloudEmail = normalizeStringSetting(source.cloudEmail, DEFAULT_SETTINGS.cloudEmail);
-  const cloudApiToken = normalizeStringSetting(source.cloudApiToken, DEFAULT_SETTINGS.cloudApiToken);
+  const credentialStore = source.credentialStore === "keychain" || source.credentialStore === "1password" ? source.credentialStore : DEFAULT_SETTINGS.credentialStore;
+  const onePasswordAccount = normalizeStringSetting(source.onePasswordAccount, DEFAULT_SETTINGS.onePasswordAccount);
+  const secrets = normalizeSecretLocations(source.secrets);
   const cloudTokenType = source.cloudTokenType === "classic" || source.cloudTokenType === "scoped" ? source.cloudTokenType : DEFAULT_SETTINGS.cloudTokenType;
   const cloudId = normalizeStringSetting(source.cloudId, DEFAULT_SETTINGS.cloudId);
   const cloudIdSite = normalizeStringSetting(source.cloudIdSite, DEFAULT_SETTINGS.cloudIdSite);
   const authType = source.authType === "pat" || source.authType === "basic" ? source.authType : DEFAULT_SETTINGS.authType;
   const stripFrontmatter = typeof source.stripFrontmatter === "boolean" ? source.stripFrontmatter : DEFAULT_SETTINGS.stripFrontmatter;
   const titleSource = source.titleSource === "frontmatter" || source.titleSource === "filename" ? source.titleSource : DEFAULT_SETTINGS.titleSource;
-  if (source.deployment !== deployment || source.confluenceUrl !== confluenceUrl || source.authType !== authType || source.token !== token || source.username !== username || source.password !== password || source.cloudEmail !== cloudEmail || source.cloudApiToken !== cloudApiToken || source.cloudTokenType !== cloudTokenType || source.cloudId !== cloudId || source.cloudIdSite !== cloudIdSite || source.stripFrontmatter !== stripFrontmatter || source.titleSource !== titleSource) {
+  if (source.deployment !== deployment || source.confluenceUrl !== confluenceUrl || source.authType !== authType || source.username !== username || source.cloudEmail !== cloudEmail || source.credentialStore !== credentialStore || source.onePasswordAccount !== onePasswordAccount || JSON.stringify(source.secrets) !== JSON.stringify(secrets) || source.cloudTokenType !== cloudTokenType || source.cloudId !== cloudId || source.cloudIdSite !== cloudIdSite || source.stripFrontmatter !== stripFrontmatter || source.titleSource !== titleSource) {
     changed = true;
   }
   const settings = {
@@ -587,11 +707,11 @@ function migrateSettings(data, createId) {
     confluenceUrl,
     destinations,
     authType,
-    token,
     username,
-    password,
     cloudEmail,
-    cloudApiToken,
+    credentialStore,
+    secrets,
+    onePasswordAccount,
     cloudTokenType,
     cloudId,
     cloudIdSite,
@@ -604,10 +724,21 @@ function migrateSettings(data, createId) {
   }
   return { settings, changed };
 }
-async function loadMigratedSettings(data, createId, save) {
-  const migration = migrateSettings(data, createId);
-  if (migration.changed) await save(migration.settings);
-  return migration.settings;
+async function loadMigratedSettings(data, createId, save, keychain) {
+  const { settings, changed } = migrateSettings(data, createId);
+  const moved = movePlaintextSecrets(settings, keychain);
+  if (changed || moved.changed) await save(settings);
+  return { settings, failedSecrets: moved.failed };
+}
+function normalizeSecretLocations(value) {
+  const source = isRecord2(value) ? value : {};
+  const locations = emptySecretLocations();
+  for (const kind of SECRET_KINDS) {
+    const location = isRecord2(source[kind]) ? source[kind] : {};
+    locations[kind].keychain = normalizeStringSetting(location.keychain, "");
+    locations[kind].onePassword = normalizeStringSetting(location.onePassword, "");
+  }
+  return locations;
 }
 function isRecord2(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -741,6 +872,7 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
   }
   addAuthSection(containerEl) {
     containerEl.createEl("h3", { text: "Authentication" });
+    this.addCredentialStoreSettings(containerEl);
     if (this.plugin.settings.deployment === "cloud") {
       this.authContainerEl = containerEl.createDiv();
       this.renderCloudAuthFields(this.authContainerEl);
@@ -756,22 +888,76 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
     this.authContainerEl = containerEl.createDiv();
     this.renderAuthFields();
   }
+  addCredentialStoreSettings(containerEl) {
+    const { settings } = this.plugin;
+    const onePassword = settings.credentialStore === "1password";
+    new import_obsidian.Setting(containerEl).setName("Credential storage").setDesc(onePassword ? "Credentials stay in 1Password and are read with the 1Password CLI each time you publish." : "Credentials are kept in the Obsidian Keychain on this device. Other plugins in this vault can read them.").addDropdown(
+      (dropdown) => dropdown.addOption("keychain", "Obsidian Keychain").addOption("1password", "1Password").setValue(settings.credentialStore).onChange(async (value) => {
+        settings.credentialStore = value;
+        await this.plugin.saveData(settings);
+        this.display();
+      })
+    );
+    if (!onePassword) return;
+    new import_obsidian.Setting(containerEl).setName("1Password account (optional)").setDesc("Sign-in address or ID. Needed only if you use several accounts with the 1Password CLI.").addText(
+      (text) => text.setPlaceholder("my.1password.com").setValue(settings.onePasswordAccount).onChange(async (value) => {
+        settings.onePasswordAccount = value.trim();
+        await this.plugin.saveData(settings);
+      })
+    );
+  }
+  addSecretField(containerEl, kind, name, description) {
+    const { settings } = this.plugin;
+    const location = settings.secrets[kind];
+    const setting = new import_obsidian.Setting(containerEl).setName(name);
+    if (settings.credentialStore === "keychain") {
+      setting.setDesc(`${description} Select it from the Keychain, or add it there.`).addComponent((el) => new import_obsidian.SecretComponent(this.app, el).setValue(location.keychain).onChange(async (value) => {
+        location.keychain = value != null ? value : "";
+        await this.plugin.saveData(settings);
+      }));
+      return;
+    }
+    const describe = () => {
+      const invalid = location.onePassword !== "" && !isSecretReference(location.onePassword);
+      setting.setDesc(invalid ? "Enter a secret reference such as op://Work/Confluence/token, not the credential itself. This value was not saved." : `${description} Enter its 1Password secret reference, not the credential itself.`);
+    };
+    setting.addText(
+      (text) => text.setPlaceholder("op://Work/Confluence/token").setValue(location.onePassword).onChange(async (value) => {
+        const reference = value.trim();
+        location.onePassword = reference;
+        describe();
+        if (reference !== "" && !isSecretReference(reference)) {
+          location.onePassword = "";
+        }
+        await this.plugin.saveData(settings);
+      })
+    ).addButton(
+      (button) => button.setButtonText("Test").onClick(async () => {
+        button.setDisabled(true).setButtonText("Testing\u2026");
+        try {
+          await readSecret(settings, kind, () => this.app.secretStorage);
+          new import_obsidian.Notice(`1Password returned your ${SECRET_LABELS[kind]}.`);
+        } catch (error) {
+          new import_obsidian.Notice(error instanceof Error ? error.message : String(error));
+        } finally {
+          button.setDisabled(false).setButtonText("Test");
+        }
+      })
+    );
+    describe();
+  }
   renderAuthFields() {
     if (!this.authContainerEl) {
       return;
     }
     this.authContainerEl.empty();
     if (this.plugin.settings.authType === "pat") {
-      new import_obsidian.Setting(this.authContainerEl).setName("Personal Access Token").setDesc(
-        "Generate a PAT in your Confluence profile settings"
-      ).addText((text) => {
-        text.inputEl.type = "password";
-        text.inputEl.autocomplete = "off";
-        text.setPlaceholder("Enter your PAT").setValue(this.plugin.settings.token).onChange(async (value) => {
-          this.plugin.settings.token = value;
-          await this.plugin.saveData(this.plugin.settings);
-        });
-      });
+      this.addSecretField(
+        this.authContainerEl,
+        "token",
+        "Personal Access Token",
+        "Generate a PAT in your Confluence profile settings."
+      );
     } else {
       new import_obsidian.Setting(this.authContainerEl).setName("Username").setDesc("Your Confluence username").addText(
         (text) => text.setPlaceholder("jdoe").setValue(this.plugin.settings.username).onChange(async (value) => {
@@ -779,14 +965,7 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
           await this.plugin.saveData(this.plugin.settings);
         })
       );
-      new import_obsidian.Setting(this.authContainerEl).setName("Password").setDesc("Your Confluence password").addText((text) => {
-        text.inputEl.type = "password";
-        text.inputEl.autocomplete = "off";
-        text.setPlaceholder("Enter your password").setValue(this.plugin.settings.password).onChange(async (value) => {
-          this.plugin.settings.password = value;
-          await this.plugin.saveData(this.plugin.settings);
-        });
-      });
+      this.addSecretField(this.authContainerEl, "password", "Password", "Your Confluence password.");
     }
   }
   renderCloudAuthFields(containerEl) {
@@ -805,14 +984,12 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
         await this.plugin.saveData(this.plugin.settings);
       })
     );
-    new import_obsidian.Setting(containerEl).setName("API token").setDesc("Create one at id.atlassian.com \u2192 Security \u2192 API tokens").addText((text) => {
-      text.inputEl.type = "password";
-      text.inputEl.autocomplete = "off";
-      text.setPlaceholder("Enter your API token").setValue(this.plugin.settings.cloudApiToken).onChange(async (value) => {
-        this.plugin.settings.cloudApiToken = value.trim();
-        await this.plugin.saveData(this.plugin.settings);
-      });
-    });
+    this.addSecretField(
+      containerEl,
+      "cloudApiToken",
+      "API token",
+      "Create one at id.atlassian.com \u2192 Security \u2192 API tokens."
+    );
     if (this.plugin.settings.cloudTokenType === "scoped") this.renderCloudIdField(containerEl);
   }
   updateCloudIdHint() {
@@ -5321,14 +5498,15 @@ function isCloudSpaceResponse(value) {
 }
 
 // src/confluence/connection-factory.ts
-function createConfluenceConnection(settings, createTransport = (options) => new NodeHttpTransport(options)) {
+async function createConfluenceConnection(settings, readSecret2, createTransport = (options) => new NodeHttpTransport(options)) {
   const siteUrl = siteBaseUrl(settings);
   const requestUrl = apiBaseUrl(settings);
   validateConfluenceBaseUrl(siteUrl);
   validateConfluenceBaseUrl(requestUrl);
+  const authorization = authorizationHeader(settings, await readSecret2(requiredSecret(settings)));
   const transport = createTransport({
     baseUrl: requestUrl,
-    headers: { Authorization: authorizationHeader(settings), Accept: "application/json" }
+    headers: { Authorization: authorization, Accept: "application/json" }
   });
   const repository = settings.deployment === "cloud" ? new ConfluenceCloudRepository(transport, siteUrl, requestUrl) : new ConfluenceRepository(transport);
   return { siteUrl, requestUrl, repository };
@@ -5391,11 +5569,17 @@ var ConfluencePublisherPlugin = class extends import_obsidian8.Plugin {
   }
   async loadSettings() {
     const data = await this.loadData();
-    this.settings = await loadMigratedSettings(
+    const { settings, failedSecrets } = await loadMigratedSettings(
       data,
       import_crypto5.randomUUID,
-      (settings) => this.saveData(settings)
+      (settings2) => this.saveData(settings2),
+      () => this.app.secretStorage
     );
+    this.settings = settings;
+    if (failedSecrets.length > 0) {
+      const labels = failedSecrets.map((kind) => SECRET_LABELS[kind]).join(", ");
+      new import_obsidian8.Notice(`Confluence Publisher could not move these credentials to the Obsidian Keychain: ${labels}. They remain unencrypted in the plugin settings. Reload Obsidian to try again.`, 0);
+    }
   }
   selectDestination(onChoose) {
     if (this.activePublish !== null) {
@@ -5430,7 +5614,7 @@ var ConfluencePublisherPlugin = class extends import_obsidian8.Plugin {
         new import_obsidian8.Notice(errors.join("\n"));
         return;
       }
-      const { siteUrl, notes, publisher } = this.createPublisher();
+      const { siteUrl, notes, publisher } = await this.createPublisher();
       const options = {
         mainPath: (_a4 = selection == null ? void 0 : selection.mainFile) == null ? void 0 : _a4.path,
         outgoingChildPaths: selection == null ? void 0 : selection.outgoingChildPaths
@@ -5460,7 +5644,7 @@ var ConfluencePublisherPlugin = class extends import_obsidian8.Plugin {
     this.preparingReview = true;
     try {
       const destination = { ...target };
-      const { siteUrl, notes, publisher } = this.createPublisher();
+      const { siteUrl, notes, publisher } = await this.createPublisher();
       const reference = parsePageReference(input, siteUrl);
       const files = await notes.prepareReview(destination.id, [file]);
       const overwrite = await publisher.inspectOverwrite(files[0], destination, reference, signal);
@@ -5475,16 +5659,25 @@ var ConfluencePublisherPlugin = class extends import_obsidian8.Plugin {
       this.preparingReview = false;
     }
   }
-  createPublisher() {
-    const { siteUrl, repository } = createConfluenceConnection(this.settings);
-    const notes = new ObsidianNoteRepository(this.app);
-    const publisher = new Publisher({
-      notes,
-      repository,
-      // Publication records and page links use the site URL, never the API gateway.
-      settings: { ...this.settings, confluenceUrl: siteUrl }
-    });
-    return { siteUrl, notes, publisher };
+  async createPublisher() {
+    const settings = structuredClone(this.settings);
+    const waiting = settings.credentialStore === "1password" ? new import_obsidian8.Notice("Reading the Confluence credential from 1Password\u2026", 0) : null;
+    try {
+      const { siteUrl, repository } = await createConfluenceConnection(
+        settings,
+        (kind) => readSecret(settings, kind, () => this.app.secretStorage)
+      );
+      const notes = new ObsidianNoteRepository(this.app);
+      const publisher = new Publisher({
+        notes,
+        repository,
+        // Publication records and page links use the site URL, never the API gateway.
+        settings: { ...settings, confluenceUrl: siteUrl }
+      });
+      return { siteUrl, notes, publisher };
+    } finally {
+      waiting == null ? void 0 : waiting.hide();
+    }
   }
   async runPublish({ files, destination, options }, publisher) {
     if (this.activePublish !== null) {

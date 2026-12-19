@@ -1,6 +1,7 @@
 import type { PublishRepository } from '../domain/publication';
 import type { ConfluencePublisherSettings } from '../domain/settings';
-import { apiBaseUrl, authorizationHeader, siteBaseUrl } from '../domain/connection';
+import { apiBaseUrl, authorizationHeader, requiredSecret, siteBaseUrl } from '../domain/connection';
+import type { SecretKind } from '../domain/credentials';
 import { ConfluenceCloudRepository } from './cloud-repository';
 import { ConfluenceRepository } from './repository';
 import {
@@ -19,20 +20,23 @@ export interface ConfluenceConnection {
 
 /**
  * Validates the connection settings and builds the repository for one publish.
- * Throws a user-facing error before any request when settings are incomplete.
+ * Throws a user-facing error before any request when settings are incomplete. The secret is
+ * read only after every other setting is valid, because reading it can prompt the user.
  */
-export function createConfluenceConnection(
+export async function createConfluenceConnection(
   settings: ConfluencePublisherSettings,
+  readSecret: (kind: SecretKind) => Promise<string>,
   createTransport: (options: NodeHttpTransportOptions) => NodeHttpTransport
     = (options) => new NodeHttpTransport(options),
-): ConfluenceConnection {
+): Promise<ConfluenceConnection> {
   const siteUrl = siteBaseUrl(settings);
   const requestUrl = apiBaseUrl(settings);
   validateConfluenceBaseUrl(siteUrl);
   validateConfluenceBaseUrl(requestUrl);
+  const authorization = authorizationHeader(settings, await readSecret(requiredSecret(settings)));
   const transport = createTransport({
     baseUrl: requestUrl,
-    headers: { Authorization: authorizationHeader(settings), Accept: 'application/json' },
+    headers: { Authorization: authorization, Accept: 'application/json' },
   });
   const repository = settings.deployment === 'cloud'
     ? new ConfluenceCloudRepository(transport, siteUrl, requestUrl)

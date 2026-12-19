@@ -8,6 +8,7 @@ import {
 } from './settings';
 import { parsePageReference } from './domain/overwrite-target';
 import { loadMigratedSettings } from './domain/settings';
+import { readSecret, SECRET_LABELS } from './credentials/secret-reader';
 import { validateDestination, validatePublishFiles } from './domain/validation';
 import { FileSelectModal, type FileSelection } from './ui/file-select-modal';
 import { DestinationSelectModal } from './ui/destination-select-modal';
@@ -75,11 +76,17 @@ export default class ConfluencePublisherPlugin extends Plugin {
 
 	private async loadSettings(): Promise<void> {
 		const data = await this.loadData();
-		this.settings = await loadMigratedSettings(
+		const { settings, failedSecrets } = await loadMigratedSettings(
 			data,
 			randomUUID,
 			(settings) => this.saveData(settings),
+			() => this.app.secretStorage,
 		);
+		this.settings = settings;
+		if (failedSecrets.length > 0) {
+			const labels = failedSecrets.map((kind) => SECRET_LABELS[kind]).join(', ');
+			new Notice(`Confluence Publisher could not move these credentials to the Obsidian Keychain: ${labels}. They remain unencrypted in the plugin settings. Reload Obsidian to try again.`, 0);
+		}
 	}
 
 	private selectDestination(onChoose: (destination: ConfluenceDestination) => void): void {
@@ -119,7 +126,7 @@ export default class ConfluencePublisherPlugin extends Plugin {
 				new Notice(errors.join('\n'));
 				return;
 			}
-			const { siteUrl, notes, publisher } = this.createPublisher();
+			const { siteUrl, notes, publisher } = await this.createPublisher();
 			const options = {
 				mainPath: selection?.mainFile?.path,
 				outgoingChildPaths: selection?.outgoingChildPaths,
@@ -156,7 +163,7 @@ export default class ConfluencePublisherPlugin extends Plugin {
 		this.preparingReview = true;
 		try {
 			const destination = { ...target };
-			const { siteUrl, notes, publisher } = this.createPublisher();
+			const { siteUrl, notes, publisher } = await this.createPublisher();
 			const reference = parsePageReference(input, siteUrl);
 			const files = await notes.prepareReview(destination.id, [file]);
 			const overwrite = await publisher.inspectOverwrite(files[0], destination, reference, signal);
@@ -172,16 +179,28 @@ export default class ConfluencePublisherPlugin extends Plugin {
 		}
 	}
 
-	private createPublisher() {
-		const { siteUrl, repository } = createConfluenceConnection(this.settings);
-		const notes = new ObsidianNoteRepository(this.app);
-		const publisher = new Publisher({
-			notes,
-			repository,
-			// Publication records and page links use the site URL, never the API gateway.
-			settings: { ...this.settings, confluenceUrl: siteUrl },
-		});
-		return { siteUrl, notes, publisher };
+	private async createPublisher() {
+		// Settings can change while 1Password waits for approval. Using one snapshot keeps the
+		// secret, the URL, and the deployment it belongs to together.
+		const settings = structuredClone(this.settings);
+		const waiting = settings.credentialStore === '1password'
+			? new Notice('Reading the Confluence credential from 1Password…', 0)
+			: null;
+		try {
+			const { siteUrl, repository } = await createConfluenceConnection(
+				settings, (kind) => readSecret(settings, kind, () => this.app.secretStorage),
+			);
+			const notes = new ObsidianNoteRepository(this.app);
+			const publisher = new Publisher({
+				notes,
+				repository,
+				// Publication records and page links use the site URL, never the API gateway.
+				settings: { ...settings, confluenceUrl: siteUrl },
+			});
+			return { siteUrl, notes, publisher };
+		} finally {
+			waiting?.hide();
+		}
 	}
 
 	private async runPublish(

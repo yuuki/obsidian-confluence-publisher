@@ -16,6 +16,7 @@ vi.mock('obsidian', async () => ({
 		loadData() { return DEFAULT_SETTINGS; }
 	},
 	PluginSettingTab: class {},
+	SecretComponent: class {},
 	Modal: class { open() {} close() {} },
 	SuggestModal: class {},
 }));
@@ -39,6 +40,7 @@ describe('publish review', () => {
 			await plugin.onload();
 			plugin.app = {
 				workspace: { getActiveFile: () => file },
+				secretStorage: { getSecret: () => 'test' },
 				vault: {
 					getAbstractFileByPath: () => file,
 					getMarkdownFiles: () => [file],
@@ -48,7 +50,8 @@ describe('publish review', () => {
 			const destination = { id: 'target', label: 'Team', spaceKey: 'DOC', parentPageId: '42' };
 			plugin.settings = {
 				...DEFAULT_SETTINGS, destinations: [destination],
-				confluenceUrl: 'https://example.test', token: 'test',
+				confluenceUrl: 'https://example.test',
+				secrets: { ...DEFAULT_SETTINGS.secrets, token: { keychain: 'pat', onePassword: '' } },
 			};
 			const publish = vi.spyOn(Publisher.prototype, 'publish').mockImplementation(async function* () {});
 			vi.mocked(PublishReviewModal).mockClear();
@@ -85,10 +88,12 @@ describe('overwrite review', () => {
 		await plugin.onload();
 		plugin.app = {
 			workspace: { getActiveFile: () => file },
+			secretStorage: { getSecret: () => 'test' },
 			vault: { getAbstractFileByPath: () => file, cachedRead: async () => 'Body' },
 		} as unknown as App;
 		plugin.settings = {
-			...DEFAULT_SETTINGS, confluenceUrl: 'https://example.test', token: 'test',
+			...DEFAULT_SETTINGS, confluenceUrl: 'https://example.test',
+			secrets: { ...DEFAULT_SETTINGS.secrets, token: { keychain: 'pat', onePassword: '' } },
 			destinations: [{ id: 'target', label: 'Team', spaceKey: 'DOC', parentPageId: '42' }],
 		};
 		vi.mocked(OverwriteTargetModal).mockClear();
@@ -125,5 +130,31 @@ describe('overwrite review', () => {
 		inspect.mockResolvedValueOnce({ pageId: '900', version: 1, title: 'a', pageUrl: '' });
 		await submit('900', AbortSignal.abort());
 		expect(PublishReviewModal).not.toHaveBeenCalled();
+	});
+});
+
+describe('plaintext credential migration', () => {
+	it('moves saved tokens to the Keychain and saves settings without them', async () => {
+		const stored = new Map<string, string>();
+		const plugin = new ConfluencePublisherPlugin({
+			secretStorage: {
+				getSecret: (id: string) => stored.get(id) ?? null,
+				setSecret: (id: string, value: string) => { stored.set(id, value); },
+			},
+		} as unknown as App, {} as PluginManifest);
+		plugin.app = { secretStorage: {
+			getSecret: (id: string) => stored.get(id) ?? null,
+			setSecret: (id: string, value: string) => { stored.set(id, value); },
+		} } as unknown as App;
+		plugin.loadData = async () => ({ ...DEFAULT_SETTINGS, token: 'plain-pat', password: '', cloudApiToken: 'plain-api' });
+		const save = vi.fn(async (_data: unknown) => undefined);
+		plugin.saveData = save;
+
+		await plugin.onload();
+
+		expect([...stored.values()]).toEqual(['plain-pat', 'plain-api']);
+		expect(save).toHaveBeenCalledOnce();
+		expect(JSON.stringify(save.mock.calls[0][0])).not.toContain('plain-');
+		expect(plugin.settings.secrets.token.keychain).toBe('confluence-publisher-token');
 	});
 });

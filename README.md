@@ -13,10 +13,11 @@ Publish Obsidian notes to **Confluence Cloud** and **Confluence Server / Data Ce
 - **Preflight validation and recovery** — Invalid destinations, duplicate titles or page IDs, unresolved images, and ownership mismatches stop the publish before remote writes.
 - **Cancelable publishing** — A running publish can be canceled, and only the placeholder page whose ownership could not be recorded is rolled back.
 - **Cloud and Server/Data Center** — Cloud uses REST API v2 with email + API token; Server/Data Center uses REST API v1 with a Personal Access Token (Bearer) or Basic Auth (username/password).
+- **Credentials outside the settings file** — Tokens and passwords are kept in the Obsidian Keychain by default, or stay in 1Password.
 
 ## Requirements
 
-- Obsidian **1.0.0+** on desktop
+- Obsidian **1.11.5+** on desktop, the first release that encrypts the Keychain on disk
 - One of:
   - Confluence **Cloud** (`https://<site>.atlassian.net`) and an Atlassian account email plus [API token](https://id.atlassian.com/manage-profile/security/api-tokens)
   - Confluence **Server or Data Center** with REST API v1 enabled and a Personal Access Token or username/password
@@ -68,6 +69,7 @@ Open Obsidian → Settings → Confluence Publisher.
 | **Confluence URL** | Server/DC: base URL including its context path if applicable. Cloud: the site URL; any path is replaced by `/wiki`, so `https://example.atlassian.net`, `https://example.atlassian.net/wiki`, and a pasted page URL are equivalent. HTTPS is required except for loopback development URLs. |
 | **Destinations** | One or more presets containing an optional label, Space Key, and direct Parent Page ID. Incomplete rows remain editable but cannot be selected for publishing. |
 | **Authentication** | Server/DC: Personal Access Token or Basic Auth. Cloud: account email and API token (sent as Basic Auth), stored separately from the Server/DC credentials so switching deployments never sends one product's credentials to the other. Choose **API token (classic)** or **API token with scopes**; see [Scoped API tokens](#scoped-api-tokens-cloud). |
+| **Credential storage** | `Obsidian Keychain` (default) or `1Password`. See [Credential storage](#credential-storage). |
 | **Strip frontmatter** | Remove YAML frontmatter from published content (enabled by default). |
 | **Title source** | Use the frontmatter `title` value when present, or use the note filename. A title changed later in Confluence is kept; see [Page titles](#page-titles). |
 
@@ -76,6 +78,22 @@ To find a Parent Page ID, open the target parent page and locate `pageId=123456`
 Changing the label of a destination keeps its identity. Changing its space or parent makes existing publication records fail validation; add a new destination when it should represent a different target.
 
 **Remove destination** asks for confirmation. Removing a destination leaves Confluence pages and note metadata intact. Adding the same space and parent again generates a new destination ID, so it cannot update pages owned by the removed destination.
+
+### Credential storage
+
+The plugin settings file (`data.json`) holds only where a credential is kept, never the credential itself.
+
+**Obsidian Keychain** (default). Select or add a secret next to the token or password field. Obsidian encrypts the Keychain on disk with the encryption of your operating system; on Linux this needs KWallet or GNOME libsecret. Any plugin enabled in the vault can read Keychain secrets. If you use the vault on several devices, you may need to add the secret on each one under the same name.
+
+**1Password.** The credential never leaves 1Password except while the plugin runs.
+
+1. Install the [1Password CLI](https://developer.1password.com/docs/cli/get-started/) and turn on **Integrate with 1Password CLI** in the 1Password app's Developer settings.
+2. Choose `1Password` as the credential storage and enter a secret reference such as `op://Work/Confluence/token`. In the 1Password app, use **Copy Secret Reference** on the field.
+3. Choose **Test** and approve the 1Password prompt. Set the account only if you use several accounts.
+
+The plugin runs `op read` before every review, so 1Password may ask for approval. It looks for `op` in your `PATH`, `/opt/homebrew/bin`, `/usr/local/bin`, and the Linuxbrew directory.
+
+**Upgrading from v0.4.0 or earlier.** Those versions stored credentials as plain text in `data.json`. On the first start, the plugin moves them to the Keychain, checks that they can be read back, and then deletes them from `data.json`. Backups and synced copies of the old file can still contain them, so create new tokens and revoke the old ones. After a downgrade you must enter the credentials again.
 
 ### Scoped API tokens (Cloud)
 

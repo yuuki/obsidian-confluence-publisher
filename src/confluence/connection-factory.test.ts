@@ -10,10 +10,11 @@ const cloud: ConfluencePublisherSettings = {
   deployment: 'cloud',
   confluenceUrl: 'https://example.atlassian.net',
   cloudEmail: 'me@example.com',
-  cloudApiToken: 'token',
   cloudId: 'cid',
   cloudIdSite: 'https://example.atlassian.net',
 };
+
+const secrets = async (kind: string) => `secret-${kind}`;
 
 function capture(): {
   options: NodeHttpTransportOptions[];
@@ -30,12 +31,12 @@ function capture(): {
 }
 
 describe('createConfluenceConnection', () => {
-  it('keeps the site URL as publication identity when switching to a scoped token', () => {
+  it('keeps the site URL as publication identity when switching to a scoped token', async () => {
     const classicTransport = capture();
     const scopedTransport = capture();
 
-    const classic = createConfluenceConnection({ ...cloud, cloudTokenType: 'classic' }, classicTransport.create);
-    const scoped = createConfluenceConnection({ ...cloud, cloudTokenType: 'scoped' }, scopedTransport.create);
+    const classic = await createConfluenceConnection({ ...cloud, cloudTokenType: 'classic' }, secrets, classicTransport.create);
+    const scoped = await createConfluenceConnection({ ...cloud, cloudTokenType: 'scoped' }, secrets, scopedTransport.create);
 
     expect(classic.siteUrl).toBe('https://example.atlassian.net/wiki');
     expect(scoped.siteUrl).toBe(classic.siteUrl);
@@ -45,19 +46,19 @@ describe('createConfluenceConnection', () => {
     expect(scoped.repository).toBeInstanceOf(ConfluenceCloudRepository);
   });
 
-  it('sends Cloud Basic credentials and builds the Server/DC repository for Data Center', () => {
+  it('sends Cloud Basic credentials and builds the Server/DC repository for Data Center', async () => {
     const cloudTransport = capture();
     const dcTransport = capture();
 
-    createConfluenceConnection({ ...cloud, cloudTokenType: 'scoped' }, cloudTransport.create);
-    const dc = createConfluenceConnection({
-      ...cloud, deployment: 'datacenter', confluenceUrl: 'https://dc.example.com/c', token: 'pat',
-    }, dcTransport.create);
+    await createConfluenceConnection({ ...cloud, cloudTokenType: 'scoped' }, secrets, cloudTransport.create);
+    const dc = await createConfluenceConnection({
+      ...cloud, deployment: 'datacenter', confluenceUrl: 'https://dc.example.com/c',
+    }, secrets, dcTransport.create);
 
     expect(cloudTransport.options[0].headers.Authorization)
-      .toBe(`Basic ${Buffer.from('me@example.com:token').toString('base64')}`);
+      .toBe(`Basic ${Buffer.from('me@example.com:secret-cloudApiToken').toString('base64')}`);
     expect(dc.siteUrl).toBe('https://dc.example.com/c');
-    expect(dcTransport.options[0].headers.Authorization).toBe('Bearer pat');
+    expect(dcTransport.options[0].headers.Authorization).toBe('Bearer secret-token');
     expect(dc.repository).toBeInstanceOf(ConfluenceRepository);
     expect(dc.repository).not.toBeInstanceOf(ConfluenceCloudRepository);
   });
@@ -65,12 +66,15 @@ describe('createConfluenceConnection', () => {
   it.each([
     ['a Cloud ID bound to another site', { cloudTokenType: 'scoped' as const, confluenceUrl: 'https://other.atlassian.net' }, 'was set for'],
     ['the gateway as site URL', { confluenceUrl: 'https://api.atlassian.com/ex/confluence/cid/wiki' }, 'gateway URL'],
-    ['missing Cloud credentials', { cloudApiToken: '' }, 'email and API token'],
+    ['a missing Cloud email', { cloudEmail: '' }, 'account email'],
     ['a plain HTTP site', { confluenceUrl: 'http://example.atlassian.net' }, 'HTTPS'],
-  ])('fails before creating a transport for %s', (_case, override, message) => {
+  ])('fails before reading the secret for %s', async (_case, override, message) => {
     const transport = capture();
 
-    expect(() => createConfluenceConnection({ ...cloud, ...override }, transport.create)).toThrow(message);
+    const read = vi.fn(secrets);
+
+    await expect(createConfluenceConnection({ ...cloud, ...override }, read, transport.create)).rejects.toThrow(message);
+    expect(read).not.toHaveBeenCalled();
     expect(transport.options).toHaveLength(0);
   });
 });

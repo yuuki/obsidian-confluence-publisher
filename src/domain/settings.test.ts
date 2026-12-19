@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_SETTINGS, loadMigratedSettings, migrateSettings } from './settings';
 import type { ConfluencePublisherSettings } from './settings';
+import { emptySecretLocations } from './credentials';
 import { validateDestination } from './validation';
+
+const noKeychain = (): never => {
+	throw new Error('must not open the Keychain');
+};
 
 describe('migrateSettings', () => {
 	it('defaults existing settings to Server/Data Center and preserves Cloud', () => {
@@ -15,24 +20,20 @@ describe('migrateSettings', () => {
 		expect(invalid).toMatchObject({ changed: true, settings: { deployment: 'datacenter' } });
 	});
 
-	it('adds empty Cloud credentials without touching Server/DC credentials', () => {
-		const { cloudEmail: _email, cloudApiToken: _token, cloudTokenType: _type, cloudId: _id, cloudIdSite: _site, ...legacy } = {
-			...DEFAULT_SETTINGS, username: 'dc-user', password: 'dc-password',
-		};
-		const result = migrateSettings(legacy, () => 'unused');
+	it('normalizes secret locations and never invents a plaintext field', () => {
+		const result = migrateSettings({
+			...DEFAULT_SETTINGS, credentialStore: 'file',
+			secrets: { token: { keychain: 'kept', onePassword: 3 }, other: 'x' },
+		}, () => 'unused');
 
-		expect(result).toMatchObject({
-			changed: true,
-			settings: {
-				username: 'dc-user',
-				password: 'dc-password',
-				cloudEmail: '',
-				cloudApiToken: '',
-				cloudTokenType: 'classic',
-				cloudId: '',
-				cloudIdSite: '',
-			},
+		expect(result.changed).toBe(true);
+		expect(result.settings.credentialStore).toBe('keychain');
+		expect(result.settings.secrets).toEqual({
+			...emptySecretLocations(), token: { keychain: 'kept', onePassword: '' },
 		});
+		expect(result.settings).not.toHaveProperty('token');
+		expect(result.settings.secrets).not.toBe(DEFAULT_SETTINGS.secrets);
+		expect(migrateSettings(result.settings, () => 'unused').changed).toBe(false);
 	});
 
 	it('normalizes, saves, and stably reloads falsy persisted data', async () => {
@@ -44,14 +45,14 @@ describe('migrateSettings', () => {
 			throw new Error('must not create a destination id');
 		};
 
-		const first = await loadMigratedSettings(false, createId, save);
+		const { settings: first } = await loadMigratedSettings(false, createId, save, noKeychain);
 
 		expect(first).toEqual(DEFAULT_SETTINGS);
 		expect(first).not.toBe(DEFAULT_SETTINGS);
 		expect(first.destinations).not.toBe(DEFAULT_SETTINGS.destinations);
 		expect(saved).toEqual([first]);
 
-		const reloaded = await loadMigratedSettings(saved[0], createId, save);
+		const { settings: reloaded } = await loadMigratedSettings(saved[0], createId, save, noKeychain);
 
 		expect(reloaded).toEqual(first);
 		expect(saved).toHaveLength(1);
@@ -195,9 +196,8 @@ describe('migrateSettings', () => {
 			confluenceUrl: 42,
 			destinations: [],
 			authType: 'invalid',
-			token: null,
 			username: false,
-			password: 7,
+			secrets: 'invalid',
 			stripFrontmatter: 'yes',
 			titleSource: 'invalid',
 			unknownSetting: 'preserved',
