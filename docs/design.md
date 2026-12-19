@@ -98,7 +98,7 @@ Settings contain only the location of a secret: a name in the Obsidian Keychain 
 
 The Keychain is the default because it needs no other software. Obsidian shares it among all plugins in a vault, so it does not protect against a malicious plugin. 1Password narrows the exposure to the time of use and is read through its CLI without a shell. Neither store hides the credential from code running in the same process while a publish is in progress.
 
-Plaintext credentials from v0.4.0 and earlier are moved on load. Each is deleted from the settings only after the Keychain returns the same value; otherwise it stays and the user is told.
+Plaintext credentials from v0.4.1 and earlier are moved in two sessions. The first copies them to the Keychain. Obsidian saves the Keychain asynchronously and answers reads from memory, so the copy is trusted, and the plaintext deleted, only after Obsidian has restarted and the Keychain returns the same value. A plaintext value that differs from the selected secret may be the newer one, for example after a downgrade, so it is kept under its own name and the user decides.
 
 ### Rejected alternatives
 

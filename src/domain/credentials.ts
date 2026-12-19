@@ -1,4 +1,4 @@
-/** Secrets the plugin can need. The names match the plaintext fields used up to v0.4.0. */
+/** Secrets the plugin can need. The names match the plaintext fields used up to v0.4.1. */
 export const SECRET_KINDS = ['token', 'password', 'cloudApiToken'] as const;
 export type SecretKind = typeof SECRET_KINDS[number];
 
@@ -38,49 +38,90 @@ export function isSecretReference(value: string): boolean {
 	return /^op:\/\/[^/\s][^/]*(?:\/[^/]+){2,3}$/.test(value) && !/[\x00-\x1f\x7f]/.test(value);
 }
 
+/** A sign-in address or an account ID. Keeps a credential pasted by mistake out of the settings. */
+export function isOnePasswordAccount(value: string): boolean {
+	return /^(?:https:\/\/)?[a-z0-9-]+(?:\.[a-z0-9-]+)+\/?$/i.test(value) || /^[A-Z0-9]{26}$/.test(value);
+}
+
+export interface PlaintextMigration {
+	changed: boolean;
+	/** The Keychain refused the value. The plaintext is kept. */
+	failed: SecretKind[];
+	/** Copied in this session. The plaintext is kept until a later session finds the copy. */
+	pending: SecretKind[];
+	/** The plaintext differed from the selected secret and was kept under this name. */
+	conflicts: Array<{ kind: SecretKind; name: string }>;
+}
+
+export function plaintextSecrets(settings: object): SecretKind[] {
+	const source = settings as Record<string, unknown>;
+	return SECRET_KINDS.filter((kind) => typeof source[kind] === 'string' && source[kind] !== '');
+}
+
 /**
- * Moves plaintext secrets written by v0.4.0 and earlier from the settings to the Keychain.
- * A plaintext value is removed only after the Keychain returns it unchanged, so a failure
- * leaves it in place to be retried on the next load.
+ * Moves plaintext secrets written by v0.4.1 and earlier from the settings to the Keychain.
+ *
+ * Obsidian saves the Keychain asynchronously and answers reads from memory, so reading a value
+ * back right after writing it does not prove that it was saved. The plaintext is therefore
+ * deleted only when the Keychain returns the same value under a name that was not written in
+ * this session. `written` collects those names and must outlive a reload of the plugin alone.
  */
 export function movePlaintextSecrets(
 	settings: { secrets: SecretLocations },
 	keychain: () => Keychain,
-): { changed: boolean; failed: SecretKind[] } {
+	written: Set<string>,
+): PlaintextMigration {
 	const source = settings as unknown as Record<string, unknown>;
-	const failed: SecretKind[] = [];
-	let changed = false;
+	const result: PlaintextMigration = { changed: false, failed: [], pending: [], conflicts: [] };
+	const plaintext = plaintextSecrets(settings);
 	for (const kind of SECRET_KINDS) {
 		if (!(kind in source)) continue;
-		const value = source[kind];
-		if (typeof value === 'string' && value !== '') {
+		if (plaintext.includes(kind)) {
+			const location = settings.secrets[kind];
 			try {
-				settings.secrets[kind].keychain = storeSecret(
-					keychain(), settings.secrets[kind].keychain, KEYCHAIN_NAMES[kind], value,
-				);
+				const store = keychain();
+				const name = storeSecret(store, location.keychain, KEYCHAIN_NAMES[kind], source[kind] as string, written);
+				const selectedExists = location.keychain !== '' && Boolean(store.getSecret(location.keychain));
+				if (!selectedExists) {
+					location.keychain = name;
+					result.changed = true;
+				}
+				if (written.has(name)) {
+					result.pending.push(kind);
+					continue;
+				}
+				if (location.keychain !== name) result.conflicts.push({ kind, name });
 			} catch {
 				// The error is dropped because it could quote the value. The caller reports the kind.
-				failed.push(kind);
+				result.failed.push(kind);
 				continue;
 			}
 		}
 		delete source[kind];
-		changed = true;
+		result.changed = true;
 	}
-	return { changed, failed };
+	return result;
 }
 
 /** Returns the name that holds the value. Never replaces a different secret. */
-function storeSecret(keychain: Keychain, selected: string, defaultName: string, value: string): string {
-	// A secret the user already selected wins over a leftover plaintext value.
-	if (selected !== '' && keychain.getSecret(selected)) return selected;
-	const base = selected || defaultName;
+function storeSecret(
+	keychain: Keychain,
+	selected: string,
+	defaultName: string,
+	value: string,
+	written: Set<string>,
+): string {
+	const names = selected === '' ? [] : [selected];
 	for (let suffix = 1; suffix <= 100; suffix++) {
-		const name = suffix === 1 ? base : `${base}-${suffix}`;
+		names.push(suffix === 1 ? defaultName : `${defaultName}-${suffix}`);
+	}
+	for (const name of names) {
 		const existing = keychain.getSecret(name);
-		if (existing && existing !== value) continue;
-		if (existing !== value) keychain.setSecret(name, value);
-		if (keychain.getSecret(name) !== value) throw new Error('The Keychain did not keep the secret.');
+		if (existing === value) return name;
+		if (existing) continue;
+		written.add(name);
+		keychain.setSecret(name, value);
+		if (keychain.getSecret(name) !== value) throw new Error('The Keychain did not accept the secret.');
 		return name;
 	}
 	throw new Error('No free Keychain name was found.');

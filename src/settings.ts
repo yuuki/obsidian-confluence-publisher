@@ -4,7 +4,13 @@ import { App, Modal, Notice, PluginSettingTab, SecretComponent, Setting, Plugin 
 import { detectCloudId } from './confluence/cloud-id';
 import { readSecret, SECRET_LABELS } from './credentials/secret-reader';
 import { cloudSiteOrigin, siteBaseUrl } from './domain/connection';
-import { isSecretReference, type CredentialStore, type SecretKind } from './domain/credentials';
+import {
+	isOnePasswordAccount,
+	isSecretReference,
+	plaintextSecrets,
+	type CredentialStore,
+	type SecretKind,
+} from './domain/credentials';
 import type { Destination } from './domain/publication';
 import type {
 	CloudTokenType,
@@ -243,7 +249,7 @@ export class ConfluenceSettingTab extends PluginSettingTab {
 			.setName('Credential storage')
 			.setDesc(onePassword
 				? 'Credentials stay in 1Password and are read with the 1Password CLI each time you publish.'
-				: 'Credentials are kept in the Obsidian Keychain on this device. Other plugins in this vault can read them.')
+				: 'Credentials are kept in the Obsidian Keychain on this device. Other plugins in this vault can read them. On Linux, they are encrypted only if a keyring is available.')
 			.addDropdown((dropdown) =>
 				dropdown
 					.addOption('keychain', 'Obsidian Keychain')
@@ -255,17 +261,46 @@ export class ConfluenceSettingTab extends PluginSettingTab {
 						this.display();
 					}),
 			);
+		this.addPlaintextWarning(containerEl);
 		if (!onePassword) return;
-		new Setting(containerEl)
-			.setName('1Password account (optional)')
-			.setDesc('Sign-in address or ID. Needed only if you use several accounts with the 1Password CLI.')
+		const account = new Setting(containerEl).setName('1Password account (optional)');
+		const describe = (valid: boolean): void => {
+			account.setDesc(valid
+				? 'Sign-in address or account ID. Needed only if you use several accounts with the 1Password CLI.'
+				: 'Enter a sign-in address such as my.1password.com, or an account ID. This value is not saved.');
+		};
+		describe(true);
+		account
 			.addText((text) =>
 				text
 					.setPlaceholder('my.1password.com')
 					.setValue(settings.onePasswordAccount)
 					.onChange(async (value) => {
-						settings.onePasswordAccount = value.trim();
+						const entered = value.trim();
+						const valid = entered === '' || isOnePasswordAccount(entered);
+						describe(valid);
+						if (!valid) return;
+						settings.onePasswordAccount = entered;
 						await this.plugin.saveData(settings);
+					}),
+			);
+	}
+
+	private addPlaintextWarning(containerEl: HTMLElement): void {
+		const { settings } = this.plugin;
+		const kinds = plaintextSecrets(settings);
+		if (kinds.length === 0) return;
+		new Setting(containerEl)
+			.setName('Unencrypted credentials remain')
+			.setDesc(`The plugin settings file still contains: ${kinds.map((kind) => SECRET_LABELS[kind]).join(', ')}. Restart Obsidian to finish moving them to the Keychain, or delete them here if you have them elsewhere.`)
+			.addButton((button) =>
+				button
+					.setButtonText('Delete unencrypted copies')
+					.setClass('mod-warning')
+					.onClick(async () => {
+						for (const kind of kinds) delete (settings as unknown as Record<string, unknown>)[kind];
+						await this.plugin.saveData(settings);
+						this.display();
 					}),
 			);
 	}
@@ -286,12 +321,12 @@ export class ConfluenceSettingTab extends PluginSettingTab {
 			return;
 		}
 
-		const describe = (): void => {
-			const invalid = location.onePassword !== '' && !isSecretReference(location.onePassword);
-			setting.setDesc(invalid
-				? 'Enter a secret reference such as op://Work/Confluence/token, not the credential itself. This value was not saved.'
-				: `${description} Enter its 1Password secret reference, not the credential itself.`);
+		const describe = (valid: boolean): void => {
+			setting.setDesc(valid
+				? `${description} Enter its 1Password secret reference, not the credential itself.`
+				: 'Enter a secret reference such as op://Work/Confluence/token, not the credential itself. This value is not saved, and the last valid reference stays in use.');
 		};
+		describe(true);
 		setting
 			.addText((text) =>
 				text
@@ -299,12 +334,11 @@ export class ConfluenceSettingTab extends PluginSettingTab {
 					.setValue(location.onePassword)
 					.onChange(async (value) => {
 						const reference = value.trim();
-						location.onePassword = reference;
-						describe();
+						const valid = reference === '' || isSecretReference(reference);
+						describe(valid);
 						// A credential pasted here by mistake must not reach the settings file.
-						if (reference !== '' && !isSecretReference(reference)) {
-							location.onePassword = '';
-						}
+						if (!valid) return;
+						location.onePassword = reference;
 						await this.plugin.saveData(settings);
 					}),
 			)
@@ -321,7 +355,6 @@ export class ConfluenceSettingTab extends PluginSettingTab {
 					}
 				}),
 			);
-		describe();
 	}
 
 	private renderAuthFields(): void {

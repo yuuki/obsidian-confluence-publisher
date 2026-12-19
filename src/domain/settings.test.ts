@@ -45,14 +45,14 @@ describe('migrateSettings', () => {
 			throw new Error('must not create a destination id');
 		};
 
-		const { settings: first } = await loadMigratedSettings(false, createId, save, noKeychain);
+		const { settings: first } = await loadMigratedSettings(false, createId, save, noKeychain, new Set());
 
 		expect(first).toEqual(DEFAULT_SETTINGS);
 		expect(first).not.toBe(DEFAULT_SETTINGS);
 		expect(first.destinations).not.toBe(DEFAULT_SETTINGS.destinations);
 		expect(saved).toEqual([first]);
 
-		const { settings: reloaded } = await loadMigratedSettings(saved[0], createId, save, noKeychain);
+		const { settings: reloaded } = await loadMigratedSettings(saved[0], createId, save, noKeychain, new Set());
 
 		expect(reloaded).toEqual(first);
 		expect(saved).toHaveLength(1);

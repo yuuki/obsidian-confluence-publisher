@@ -6,6 +6,8 @@ import {
 	DEFAULT_SETTINGS,
 	ConfluenceSettingTab,
 } from './settings';
+import { siteBaseUrl } from './domain/connection';
+import type { PlaintextMigration, SecretKind } from './domain/credentials';
 import { parsePageReference } from './domain/overwrite-target';
 import { loadMigratedSettings } from './domain/settings';
 import { readSecret, SECRET_LABELS } from './credentials/secret-reader';
@@ -18,6 +20,17 @@ import { PublishReviewModal, type PublishReview } from './ui/publish-review-moda
 import { Publisher } from './publisher';
 import { ObsidianNoteRepository } from './obsidian/note-repository';
 import { createConfluenceConnection } from './confluence/connection-factory';
+
+const KEYCHAIN_WRITES = Symbol.for('confluence-publisher.keychain-writes');
+
+/**
+ * Names of the secrets written since Obsidian started. Kept on the window because module state
+ * is lost when only the plugin is reloaded, while the Keychain is still answering from memory.
+ */
+function keychainWrites(): Set<string> {
+	const holder = globalThis as { [KEYCHAIN_WRITES]?: Set<string> };
+	return holder[KEYCHAIN_WRITES] ??= new Set();
+}
 
 export default class ConfluencePublisherPlugin extends Plugin {
 	settings: ConfluencePublisherSettings = DEFAULT_SETTINGS;
@@ -76,16 +89,27 @@ export default class ConfluencePublisherPlugin extends Plugin {
 
 	private async loadSettings(): Promise<void> {
 		const data = await this.loadData();
-		const { settings, failedSecrets } = await loadMigratedSettings(
+		const { settings, migration } = await loadMigratedSettings(
 			data,
 			randomUUID,
 			(settings) => this.saveData(settings),
 			() => this.app.secretStorage,
+			keychainWrites(),
 		);
 		this.settings = settings;
-		if (failedSecrets.length > 0) {
-			const labels = failedSecrets.map((kind) => SECRET_LABELS[kind]).join(', ');
-			new Notice(`Confluence Publisher could not move these credentials to the Obsidian Keychain: ${labels}. They remain unencrypted in the plugin settings. Reload Obsidian to try again.`, 0);
+		this.reportMigration(migration);
+	}
+
+	private reportMigration({ failed, pending, conflicts }: PlaintextMigration): void {
+		const labels = (kinds: SecretKind[]) => kinds.map((kind) => SECRET_LABELS[kind]).join(', ');
+		if (failed.length > 0) {
+			new Notice(`Confluence Publisher could not copy these credentials to the Obsidian Keychain: ${labels(failed)}. They remain unencrypted in the plugin settings. Restart Obsidian to try again.`, 0);
+		}
+		if (pending.length > 0) {
+			new Notice(`Confluence Publisher copied these credentials to the Obsidian Keychain: ${labels(pending)}. Restart Obsidian to finish. The unencrypted copy is deleted once the Keychain is confirmed to have saved them.`, 0);
+		}
+		for (const { kind, name } of conflicts) {
+			new Notice(`The plugin settings contained a different ${SECRET_LABELS[kind]} than the selected Keychain secret. It was saved in the Keychain as "${name}". Check which one is current in the plugin settings.`, 0);
 		}
 	}
 
@@ -163,8 +187,10 @@ export default class ConfluencePublisherPlugin extends Plugin {
 		this.preparingReview = true;
 		try {
 			const destination = { ...target };
-			const { siteUrl, notes, publisher } = await this.createPublisher();
-			const reference = parsePageReference(input, siteUrl);
+			// Check the input first: reading the credential can prompt the user.
+			const reference = parsePageReference(input, siteBaseUrl(this.settings));
+			const { siteUrl, notes, publisher } = await this.createPublisher(signal);
+			signal.throwIfAborted();
 			const files = await notes.prepareReview(destination.id, [file]);
 			const overwrite = await publisher.inspectOverwrite(files[0], destination, reference, signal);
 			if (signal.aborted) return;
@@ -179,7 +205,7 @@ export default class ConfluencePublisherPlugin extends Plugin {
 		}
 	}
 
-	private async createPublisher() {
+	private async createPublisher(signal?: AbortSignal) {
 		// Settings can change while 1Password waits for approval. Using one snapshot keeps the
 		// secret, the URL, and the deployment it belongs to together.
 		const settings = structuredClone(this.settings);
@@ -188,7 +214,7 @@ export default class ConfluencePublisherPlugin extends Plugin {
 			: null;
 		try {
 			const { siteUrl, repository } = await createConfluenceConnection(
-				settings, (kind) => readSecret(settings, kind, () => this.app.secretStorage),
+				settings, (kind) => readSecret(settings, kind, () => this.app.secretStorage, signal),
 			);
 			const notes = new ObsidianNoteRepository(this.app);
 			const publisher = new Publisher({

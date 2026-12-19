@@ -83,7 +83,7 @@ Changing the label of a destination keeps its identity. Changing its space or pa
 
 The plugin settings file (`data.json`) holds only where a credential is kept, never the credential itself.
 
-**Obsidian Keychain** (default). Select or add a secret next to the token or password field. Obsidian encrypts the Keychain on disk with the encryption of your operating system; on Linux this needs KWallet or GNOME libsecret. Any plugin enabled in the vault can read Keychain secrets. If you use the vault on several devices, you may need to add the secret on each one under the same name.
+**Obsidian Keychain** (default). Select or add a secret next to the token or password field. Obsidian encrypts the Keychain on disk with the encryption of your operating system. On Linux this needs KWallet or GNOME libsecret; without one, secrets are stored unencrypted. Any plugin enabled in the vault can read Keychain secrets. If you use the vault on several devices, you may need to add the secret on each one under the same name.
 
 **1Password.** The credential never leaves 1Password except while the plugin runs.
 
@@ -93,7 +93,7 @@ The plugin settings file (`data.json`) holds only where a credential is kept, ne
 
 The plugin runs `op read` before every review, so 1Password may ask for approval. It looks for `op` in your `PATH`, `/opt/homebrew/bin`, `/usr/local/bin`, and the Linuxbrew directory.
 
-**Upgrading from v0.4.0 or earlier.** Those versions stored credentials as plain text in `data.json`. On the first start, the plugin moves them to the Keychain, checks that they can be read back, and then deletes them from `data.json`. Backups and synced copies of the old file can still contain them, so create new tokens and revoke the old ones. After a downgrade you must enter the credentials again.
+**Upgrading from v0.4.1 or earlier.** Those versions stored credentials as plain text in `data.json`. On the first start, the plugin copies them to the Keychain and asks you to restart Obsidian. After the restart it checks that the Keychain saved the same values, and only then deletes them from `data.json`. If a value differs from a secret you already selected, the plugin keeps your selection, saves the other value under a separate name, and tells you. Backups and synced copies of the old file can still contain them, so create new tokens and revoke the old ones. After a downgrade you must enter the credentials again.
 
 ### Scoped API tokens (Cloud)
 

@@ -16,6 +16,7 @@ export async function readSecret(
 	settings: Pick<ConfluencePublisherSettings, 'credentialStore' | 'onePasswordAccount' | 'secrets'>,
 	kind: SecretKind,
 	keychain: () => Keychain,
+	signal?: AbortSignal,
 	fromOnePassword: typeof readOnePassword = readOnePassword,
 ): Promise<string> {
 	const label = SECRET_LABELS[kind];
@@ -24,7 +25,7 @@ export async function readSecret(
 		if (location.onePassword === '') {
 			throw new Error(`Please set the 1Password reference for your ${label} in settings.`);
 		}
-		return fromOnePassword(location.onePassword, settings.onePasswordAccount);
+		return fromOnePassword(location.onePassword, settings.onePasswordAccount, signal);
 	}
 	if (location.keychain === '') throw new Error(`Please select your ${label} in settings.`);
 	const secret = keychain().getSecret(location.keychain);

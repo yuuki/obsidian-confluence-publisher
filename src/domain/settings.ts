@@ -5,7 +5,7 @@ import {
 	SECRET_KINDS,
 	type CredentialStore,
 	type Keychain,
-	type SecretKind,
+	type PlaintextMigration,
 	type SecretLocations,
 } from './credentials';
 
@@ -172,11 +172,12 @@ export async function loadMigratedSettings(
 	createId: () => string,
 	save: (settings: ConfluencePublisherSettings) => Promise<void>,
 	keychain: () => Keychain,
-): Promise<{ settings: ConfluencePublisherSettings; failedSecrets: SecretKind[] }> {
+	writtenSecrets: Set<string>,
+): Promise<{ settings: ConfluencePublisherSettings; migration: PlaintextMigration }> {
 	const { settings, changed } = migrateSettings(data, createId);
-	const moved = movePlaintextSecrets(settings, keychain);
-	if (changed || moved.changed) await save(settings);
-	return { settings, failedSecrets: moved.failed };
+	const migration = movePlaintextSecrets(settings, keychain, writtenSecrets);
+	if (changed || migration.changed) await save(settings);
+	return { settings, migration };
 }
 
 function normalizeSecretLocations(value: unknown): SecretLocations {

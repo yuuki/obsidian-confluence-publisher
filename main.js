@@ -518,40 +518,56 @@ function emptySecretLocations() {
 function isSecretReference(value) {
   return /^op:\/\/[^/\s][^/]*(?:\/[^/]+){2,3}$/.test(value) && !/[\x00-\x1f\x7f]/.test(value);
 }
-function movePlaintextSecrets(settings, keychain) {
+function isOnePasswordAccount(value) {
+  return /^(?:https:\/\/)?[a-z0-9-]+(?:\.[a-z0-9-]+)+\/?$/i.test(value) || /^[A-Z0-9]{26}$/.test(value);
+}
+function plaintextSecrets(settings) {
   const source = settings;
-  const failed = [];
-  let changed = false;
+  return SECRET_KINDS.filter((kind) => typeof source[kind] === "string" && source[kind] !== "");
+}
+function movePlaintextSecrets(settings, keychain, written) {
+  const source = settings;
+  const result = { changed: false, failed: [], pending: [], conflicts: [] };
+  const plaintext = plaintextSecrets(settings);
   for (const kind of SECRET_KINDS) {
     if (!(kind in source)) continue;
-    const value = source[kind];
-    if (typeof value === "string" && value !== "") {
+    if (plaintext.includes(kind)) {
+      const location = settings.secrets[kind];
       try {
-        settings.secrets[kind].keychain = storeSecret(
-          keychain(),
-          settings.secrets[kind].keychain,
-          KEYCHAIN_NAMES[kind],
-          value
-        );
+        const store = keychain();
+        const name = storeSecret(store, location.keychain, KEYCHAIN_NAMES[kind], source[kind], written);
+        const selectedExists = location.keychain !== "" && Boolean(store.getSecret(location.keychain));
+        if (!selectedExists) {
+          location.keychain = name;
+          result.changed = true;
+        }
+        if (written.has(name)) {
+          result.pending.push(kind);
+          continue;
+        }
+        if (location.keychain !== name) result.conflicts.push({ kind, name });
       } catch (e) {
-        failed.push(kind);
+        result.failed.push(kind);
         continue;
       }
     }
     delete source[kind];
-    changed = true;
+    result.changed = true;
   }
-  return { changed, failed };
+  return result;
 }
-function storeSecret(keychain, selected, defaultName, value) {
-  if (selected !== "" && keychain.getSecret(selected)) return selected;
-  const base = selected || defaultName;
+function storeSecret(keychain, selected, defaultName, value, written) {
+  const names = selected === "" ? [] : [selected];
   for (let suffix = 1; suffix <= 100; suffix++) {
-    const name = suffix === 1 ? base : `${base}-${suffix}`;
+    names.push(suffix === 1 ? defaultName : `${defaultName}-${suffix}`);
+  }
+  for (const name of names) {
     const existing = keychain.getSecret(name);
-    if (existing && existing !== value) continue;
-    if (existing !== value) keychain.setSecret(name, value);
-    if (keychain.getSecret(name) !== value) throw new Error("The Keychain did not keep the secret.");
+    if (existing === value) return name;
+    if (existing) continue;
+    written.add(name);
+    keychain.setSecret(name, value);
+    if (keychain.getSecret(name) !== value) throw new Error("The Keychain did not accept the secret.");
     return name;
   }
   throw new Error("No free Keychain name was found.");
@@ -561,9 +577,12 @@ function storeSecret(keychain, selected, defaultName, value) {
 var TIMEOUT_MS = 6e4;
 var MAX_OUTPUT_BYTES = 64 * 1024;
 var EXTRA_PATHS = ["/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin"];
-function readOnePassword(reference, account, run = import_child_process.execFile) {
+function readOnePassword(reference, account, signal, run = import_child_process.execFile) {
   if (!isSecretReference(reference)) {
     return Promise.reject(new Error("The 1Password reference must look like op://vault/item/field."));
+  }
+  if (account !== "" && !isOnePasswordAccount(account)) {
+    return Promise.reject(new Error("The 1Password account must be a sign-in address or an account ID."));
   }
   const args = ["read", "--no-newline", ...account === "" ? [] : [`--account=${account}`], reference];
   return new Promise((resolve, reject) => {
@@ -572,7 +591,8 @@ function readOnePassword(reference, account, run = import_child_process.execFile
       env: commandEnvironment(),
       timeout: TIMEOUT_MS,
       maxBuffer: MAX_OUTPUT_BYTES,
-      windowsHide: true
+      windowsHide: true,
+      ...signal === void 0 ? {} : { signal }
     }, (error, stdout, stderr) => {
       if (error !== null) reject(new Error(describeFailure(error, stderr)));
       else if (stdout === "") reject(new Error("1Password returned an empty value for the reference."));
@@ -590,6 +610,8 @@ function describeFailure(error, stderr) {
   if (error.code === "ENOENT") {
     return 'The 1Password CLI (op) was not found. Install it and turn on "Integrate with 1Password CLI" in the 1Password app.';
   }
+  if (error.name === "AbortError") return "Reading from 1Password was canceled.";
+  if (error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return "The value returned by 1Password is too large.";
   if (error.killed) return "1Password did not respond in time. Approve the 1Password prompt and try again.";
   const detail = stderr.trim().split("\n")[0].slice(0, 300);
   return `1Password could not read the secret${detail ? `: ${detail}` : "."}`;
@@ -601,14 +623,14 @@ var SECRET_LABELS = {
   password: "password",
   cloudApiToken: "API token"
 };
-async function readSecret(settings, kind, keychain, fromOnePassword = readOnePassword) {
+async function readSecret(settings, kind, keychain, signal, fromOnePassword = readOnePassword) {
   const label = SECRET_LABELS[kind];
   const location = settings.secrets[kind];
   if (settings.credentialStore === "1password") {
     if (location.onePassword === "") {
       throw new Error(`Please set the 1Password reference for your ${label} in settings.`);
     }
-    return fromOnePassword(location.onePassword, settings.onePasswordAccount);
+    return fromOnePassword(location.onePassword, settings.onePasswordAccount, signal);
   }
   if (location.keychain === "") throw new Error(`Please select your ${label} in settings.`);
   const secret = keychain().getSecret(location.keychain);
@@ -724,11 +746,11 @@ function migrateSettings(data, createId) {
   }
   return { settings, changed };
 }
-async function loadMigratedSettings(data, createId, save, keychain) {
+async function loadMigratedSettings(data, createId, save, keychain, writtenSecrets) {
   const { settings, changed } = migrateSettings(data, createId);
-  const moved = movePlaintextSecrets(settings, keychain);
-  if (changed || moved.changed) await save(settings);
-  return { settings, failedSecrets: moved.failed };
+  const migration = movePlaintextSecrets(settings, keychain, writtenSecrets);
+  if (changed || migration.changed) await save(settings);
+  return { settings, migration };
 }
 function normalizeSecretLocations(value) {
   const source = isRecord2(value) ? value : {};
@@ -891,18 +913,40 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
   addCredentialStoreSettings(containerEl) {
     const { settings } = this.plugin;
     const onePassword = settings.credentialStore === "1password";
-    new import_obsidian.Setting(containerEl).setName("Credential storage").setDesc(onePassword ? "Credentials stay in 1Password and are read with the 1Password CLI each time you publish." : "Credentials are kept in the Obsidian Keychain on this device. Other plugins in this vault can read them.").addDropdown(
+    new import_obsidian.Setting(containerEl).setName("Credential storage").setDesc(onePassword ? "Credentials stay in 1Password and are read with the 1Password CLI each time you publish." : "Credentials are kept in the Obsidian Keychain on this device. Other plugins in this vault can read them. On Linux, they are encrypted only if a keyring is available.").addDropdown(
       (dropdown) => dropdown.addOption("keychain", "Obsidian Keychain").addOption("1password", "1Password").setValue(settings.credentialStore).onChange(async (value) => {
         settings.credentialStore = value;
         await this.plugin.saveData(settings);
         this.display();
       })
     );
+    this.addPlaintextWarning(containerEl);
     if (!onePassword) return;
-    new import_obsidian.Setting(containerEl).setName("1Password account (optional)").setDesc("Sign-in address or ID. Needed only if you use several accounts with the 1Password CLI.").addText(
+    const account = new import_obsidian.Setting(containerEl).setName("1Password account (optional)");
+    const describe = (valid) => {
+      account.setDesc(valid ? "Sign-in address or account ID. Needed only if you use several accounts with the 1Password CLI." : "Enter a sign-in address such as my.1password.com, or an account ID. This value is not saved.");
+    };
+    describe(true);
+    account.addText(
       (text) => text.setPlaceholder("my.1password.com").setValue(settings.onePasswordAccount).onChange(async (value) => {
-        settings.onePasswordAccount = value.trim();
+        const entered = value.trim();
+        const valid = entered === "" || isOnePasswordAccount(entered);
+        describe(valid);
+        if (!valid) return;
+        settings.onePasswordAccount = entered;
         await this.plugin.saveData(settings);
+      })
+    );
+  }
+  addPlaintextWarning(containerEl) {
+    const { settings } = this.plugin;
+    const kinds = plaintextSecrets(settings);
+    if (kinds.length === 0) return;
+    new import_obsidian.Setting(containerEl).setName("Unencrypted credentials remain").setDesc(`The plugin settings file still contains: ${kinds.map((kind) => SECRET_LABELS[kind]).join(", ")}. Restart Obsidian to finish moving them to the Keychain, or delete them here if you have them elsewhere.`).addButton(
+      (button) => button.setButtonText("Delete unencrypted copies").setClass("mod-warning").onClick(async () => {
+        for (const kind of kinds) delete settings[kind];
+        await this.plugin.saveData(settings);
+        this.display();
       })
     );
   }
@@ -917,18 +961,17 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
       }));
       return;
     }
-    const describe = () => {
-      const invalid = location.onePassword !== "" && !isSecretReference(location.onePassword);
-      setting.setDesc(invalid ? "Enter a secret reference such as op://Work/Confluence/token, not the credential itself. This value was not saved." : `${description} Enter its 1Password secret reference, not the credential itself.`);
+    const describe = (valid) => {
+      setting.setDesc(valid ? `${description} Enter its 1Password secret reference, not the credential itself.` : "Enter a secret reference such as op://Work/Confluence/token, not the credential itself. This value is not saved, and the last valid reference stays in use.");
     };
+    describe(true);
     setting.addText(
       (text) => text.setPlaceholder("op://Work/Confluence/token").setValue(location.onePassword).onChange(async (value) => {
         const reference = value.trim();
+        const valid = reference === "" || isSecretReference(reference);
+        describe(valid);
+        if (!valid) return;
         location.onePassword = reference;
-        describe();
-        if (reference !== "" && !isSecretReference(reference)) {
-          location.onePassword = "";
-        }
         await this.plugin.saveData(settings);
       })
     ).addButton(
@@ -944,7 +987,6 @@ var ConfluenceSettingTab = class extends import_obsidian.PluginSettingTab {
         }
       })
     );
-    describe();
   }
   renderAuthFields() {
     if (!this.authContainerEl) {
@@ -5513,6 +5555,12 @@ async function createConfluenceConnection(settings, readSecret2, createTransport
 }
 
 // src/main.ts
+var KEYCHAIN_WRITES = /* @__PURE__ */ Symbol.for("confluence-publisher.keychain-writes");
+function keychainWrites() {
+  var _a4;
+  const holder = globalThis;
+  return (_a4 = holder[KEYCHAIN_WRITES]) != null ? _a4 : holder[KEYCHAIN_WRITES] = /* @__PURE__ */ new Set();
+}
 var ConfluencePublisherPlugin = class extends import_obsidian8.Plugin {
   constructor() {
     super(...arguments);
@@ -5569,16 +5617,26 @@ var ConfluencePublisherPlugin = class extends import_obsidian8.Plugin {
   }
   async loadSettings() {
     const data = await this.loadData();
-    const { settings, failedSecrets } = await loadMigratedSettings(
+    const { settings, migration } = await loadMigratedSettings(
       data,
       import_crypto5.randomUUID,
       (settings2) => this.saveData(settings2),
-      () => this.app.secretStorage
+      () => this.app.secretStorage,
+      keychainWrites()
     );
     this.settings = settings;
-    if (failedSecrets.length > 0) {
-      const labels = failedSecrets.map((kind) => SECRET_LABELS[kind]).join(", ");
-      new import_obsidian8.Notice(`Confluence Publisher could not move these credentials to the Obsidian Keychain: ${labels}. They remain unencrypted in the plugin settings. Reload Obsidian to try again.`, 0);
+    this.reportMigration(migration);
+  }
+  reportMigration({ failed, pending, conflicts }) {
+    const labels = (kinds) => kinds.map((kind) => SECRET_LABELS[kind]).join(", ");
+    if (failed.length > 0) {
+      new import_obsidian8.Notice(`Confluence Publisher could not copy these credentials to the Obsidian Keychain: ${labels(failed)}. They remain unencrypted in the plugin settings. Restart Obsidian to try again.`, 0);
+    }
+    if (pending.length > 0) {
+      new import_obsidian8.Notice(`Confluence Publisher copied these credentials to the Obsidian Keychain: ${labels(pending)}. Restart Obsidian to finish. The unencrypted copy is deleted once the Keychain is confirmed to have saved them.`, 0);
+    }
+    for (const { kind, name } of conflicts) {
+      new import_obsidian8.Notice(`The plugin settings contained a different ${SECRET_LABELS[kind]} than the selected Keychain secret. It was saved in the Keychain as "${name}". Check which one is current in the plugin settings.`, 0);
     }
   }
   selectDestination(onChoose) {
@@ -5644,8 +5702,9 @@ var ConfluencePublisherPlugin = class extends import_obsidian8.Plugin {
     this.preparingReview = true;
     try {
       const destination = { ...target };
-      const { siteUrl, notes, publisher } = await this.createPublisher();
-      const reference = parsePageReference(input, siteUrl);
+      const reference = parsePageReference(input, siteBaseUrl(this.settings));
+      const { siteUrl, notes, publisher } = await this.createPublisher(signal);
+      signal.throwIfAborted();
       const files = await notes.prepareReview(destination.id, [file]);
       const overwrite = await publisher.inspectOverwrite(files[0], destination, reference, signal);
       if (signal.aborted) return;
@@ -5659,13 +5718,13 @@ var ConfluencePublisherPlugin = class extends import_obsidian8.Plugin {
       this.preparingReview = false;
     }
   }
-  async createPublisher() {
+  async createPublisher(signal) {
     const settings = structuredClone(this.settings);
     const waiting = settings.credentialStore === "1password" ? new import_obsidian8.Notice("Reading the Confluence credential from 1Password\u2026", 0) : null;
     try {
       const { siteUrl, repository } = await createConfluenceConnection(
         settings,
-        (kind) => readSecret(settings, kind, () => this.app.secretStorage)
+        (kind) => readSecret(settings, kind, () => this.app.secretStorage, signal)
       );
       const notes = new ObsidianNoteRepository(this.app);
       const publisher = new Publisher({

@@ -1,5 +1,5 @@
 import { execFile } from 'child_process';
-import { isSecretReference } from '../domain/credentials';
+import { isOnePasswordAccount, isSecretReference } from '../domain/credentials';
 
 /** Long enough for the user to notice and approve the 1Password prompt. */
 const TIMEOUT_MS = 60_000;
@@ -11,7 +11,7 @@ const EXTRA_PATHS = ['/opt/homebrew/bin', '/usr/local/bin', '/home/linuxbrew/.li
 export type RunCommand = (
 	file: string,
 	args: string[],
-	options: { env: NodeJS.ProcessEnv; timeout: number; maxBuffer: number; windowsHide: boolean },
+	options: { env: NodeJS.ProcessEnv; timeout: number; maxBuffer: number; windowsHide: boolean; signal?: AbortSignal },
 	callback: (error: (Error & { code?: unknown; killed?: boolean }) | null, stdout: string, stderr: string) => void,
 ) => { stdin?: { end(): void } | null };
 
@@ -19,10 +19,14 @@ export type RunCommand = (
 export function readOnePassword(
 	reference: string,
 	account: string,
+	signal?: AbortSignal,
 	run: RunCommand = execFile as unknown as RunCommand,
 ): Promise<string> {
 	if (!isSecretReference(reference)) {
 		return Promise.reject(new Error('The 1Password reference must look like op://vault/item/field.'));
+	}
+	if (account !== '' && !isOnePasswordAccount(account)) {
+		return Promise.reject(new Error('The 1Password account must be a sign-in address or an account ID.'));
 	}
 	// Arguments are passed without a shell. "=" keeps an account that starts with "-" a value.
 	const args = ['read', '--no-newline', ...(account === '' ? [] : [`--account=${account}`]), reference];
@@ -32,6 +36,7 @@ export function readOnePassword(
 			timeout: TIMEOUT_MS,
 			maxBuffer: MAX_OUTPUT_BYTES,
 			windowsHide: true,
+			...(signal === undefined ? {} : { signal }),
 		}, (error, stdout, stderr) => {
 			if (error !== null) reject(new Error(describeFailure(error, stderr)));
 			else if (stdout === '') reject(new Error('1Password returned an empty value for the reference.'));
@@ -53,6 +58,9 @@ function describeFailure(error: Error & { code?: unknown; killed?: boolean }, st
 	if (error.code === 'ENOENT') {
 		return 'The 1Password CLI (op) was not found. Install it and turn on "Integrate with 1Password CLI" in the 1Password app.';
 	}
+	if (error.name === 'AbortError') return 'Reading from 1Password was canceled.';
+	// Checked before "killed", which is also set when the output limit stops the process.
+	if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return 'The value returned by 1Password is too large.';
 	if (error.killed) return '1Password did not respond in time. Approve the 1Password prompt and try again.';
 	const detail = stderr.trim().split('\n')[0].slice(0, 300);
 	return `1Password could not read the secret${detail ? `: ${detail}` : '.'}`;
